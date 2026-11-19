@@ -11,9 +11,9 @@ import { ActionResponse } from "./action-types";
 import { Event, EventMember, EventStop, MemberRole, StopStatus } from "../types/api-types";
 import { da, fr } from "zod/v4/locales";
 
-export async function getEventsForUser(clerkId: string | null): Promise<ActionResponse<{events: Event[]}>> {
+export async function getEventsForUser(clerkId: string | null): Promise<ActionResponse<{ events: Event[] }>> {
   if (!clerkId) {
-    return { success: false, data: {events: []}, message: "Not authenticated" };
+    return { success: false, data: { events: [] }, message: "Not authenticated" };
   }
 
   try {
@@ -25,21 +25,21 @@ export async function getEventsForUser(clerkId: string | null): Promise<ActionRe
       return {
         success: false,
         message: "Failed to fetch events",
-        data: {events: []}
+        data: { events: [] }
       }
     }
 
     const { data } = await res.json()
     return {
       success: true,
-      data: {events: data.events}
+      data: { events: data.events }
     }
   } catch (err) {
     console.error("Error fetching events:", err)
     return {
       success: false,
       message: "Failed to fetch events",
-      data: {events: []}
+      data: { events: [] }
     }
   }
 }
@@ -86,7 +86,7 @@ export async function createNewEvent(prevState: ActionResponse<Partial<Event>>, 
 
       const { data: presignData } = await presignRes.json()
       const presigned_url = presignData.presigned_url
-      
+
       // Upload directly to S3 using the presigned URL, which carries its own
       // auth via signed query params — apiFetch would attach our Clerk bearer
       // token, which S3 rejects since it wasn't part of the signed request.
@@ -157,7 +157,7 @@ export async function createNewEvent(prevState: ActionResponse<Partial<Event>>, 
   }
 }
 
-export async function getEventDetails(slug: string): Promise<ActionResponse<{event: Event | null}>> {
+export async function getEventDetails(slug: string): Promise<ActionResponse<{ event: Event | null }>> {
   try {
     const res = await apiFetch(API_ROUTES.events.details(slug), { method: "GET" })
 
@@ -184,9 +184,9 @@ export async function getEventDetails(slug: string): Promise<ActionResponse<{eve
   }
 }
 
-export async function getEventMembers(eventId: number) : Promise<ActionResponse<{members: EventMember[]}>> {
+export async function getEventMembers(eventId: number): Promise<ActionResponse<{ members: EventMember[] }>> {
   try {
-    const res = await apiFetch(API_ROUTES.events.members.list(eventId), {method: "GET"})
+    const res = await apiFetch(API_ROUTES.events.members.list(eventId), { method: "GET" })
 
     if (!res.ok) {
       const body = await res.text()
@@ -195,25 +195,25 @@ export async function getEventMembers(eventId: number) : Promise<ActionResponse<
     }
 
     const { data } = await res.json()
-    return {success: true, data: {members: data.members}}
+    return { success: true, data: { members: data.members } }
   } catch (err) {
     console.error("Error getting event stops:", err)
     return {
       success: false,
-      data: {members: []},
+      data: { members: [] },
       message: err instanceof Error ? err.message : "An unknown error occurred",
     }
   }
 }
 
-export async function updateEventMemberRole(eventId: number, memberId: number, newRole: Omit<MemberRole,'host'>) : Promise<ActionResponse<null>> {
+export async function updateEventMemberRole(eventId: number, memberId: number, newRole: Omit<MemberRole, 'host'>): Promise<ActionResponse<null>> {
   try {
     const res = await apiFetch(API_ROUTES.events.members.role(eventId), {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({ member_id: memberId, new_role: newRole}),
+      body: JSON.stringify({ member_id: memberId, new_role: newRole }),
     })
 
     if (!res.ok) {
@@ -277,7 +277,7 @@ export async function inviteEventMember(eventId: number, userId: number): Promis
   }
 }
 
-export async function updateEventDetails(eventId: number, formData: FormData): Promise<ActionResponse<{image_url?: string} | null>> {
+export async function updateEventDetails(eventId: number, formData: FormData): Promise<ActionResponse<{ image_url?: string } | null>> {
   const parsed = eventDetailsSchema.safeParse({
     title: formData.get("title"),
     description: formData.get("description") || undefined,
@@ -347,6 +347,7 @@ export async function updateEventDetails(eventId: number, formData: FormData): P
       return { success: false, data: null, message: "Failed to update event details" }
     }
 
+    await publishEventMessage(eventId, { type: "event" })
     return { success: true, data: { image_url: imageUrl || undefined } }
   } catch (err) {
     console.error("Error updating event details:", err)
@@ -358,9 +359,9 @@ export async function updateEventDetails(eventId: number, formData: FormData): P
   }
 }
 
-export async function getEventStops(eventId: number) : Promise<ActionResponse<{stops: EventStop[]}>> {
+export async function getEventStops(eventId: number): Promise<ActionResponse<{ stops: EventStop[] }>> {
   try {
-    const res = await apiFetch(API_ROUTES.events.stops.list(eventId), {method: "GET"})
+    const res = await apiFetch(API_ROUTES.events.stops.list(eventId), { method: "GET" })
 
     if (!res.ok) {
       const body = await res.text()
@@ -370,12 +371,12 @@ export async function getEventStops(eventId: number) : Promise<ActionResponse<{s
 
     const { data } = await res.json()
     console.log(data)
-    return {success: true, data: {stops: data.stops}}
+    return { success: true, data: { stops: data.stops } }
   } catch (err) {
     console.error("Error getting event stops:", err)
     return {
       success: false,
-      data: {stops: []},
+      data: { stops: [] },
       message: err instanceof Error ? err.message : "An unknown error occurred",
     }
   }
@@ -384,7 +385,7 @@ export async function getEventStops(eventId: number) : Promise<ActionResponse<{s
 export async function addEventStop(
   eventId: number,
   stop: ClientEventStop,
-): Promise<ActionResponse<{newStop: EventStop} | null>> {
+): Promise<ActionResponse<{ newStop: EventStop } | null>> {
   try {
     const res = await apiFetch(API_ROUTES.events.stops.create(eventId), {
       method: "POST",
@@ -419,7 +420,7 @@ export type ReorderStopResult = { id: number; fractional_index: string };
 
 export type ReorderStopResponse = ActionResponse<ReorderStopResult | null, { conflict?: boolean }>;
 
-export async function reorderEventStop(eventId: number, stopId: number, fractionalIndex: string) : Promise<ReorderStopResponse> {
+export async function reorderEventStop(eventId: number, stopId: number, fractionalIndex: string): Promise<ReorderStopResponse> {
   try {
     const res = await apiFetch(API_ROUTES.events.stops.reorder(eventId, stopId), {
       method: "PATCH",
@@ -428,7 +429,7 @@ export async function reorderEventStop(eventId: number, stopId: number, fraction
     });
 
     if (res.status === 409) {
-      return { success: false, conflict: true, message: "Stop order changed", data: null};
+      return { success: false, conflict: true, message: "Stop order changed", data: null };
     }
     if (!res.ok) {
       console.error("Move stop failed:", res.status, await res.text());
@@ -448,7 +449,7 @@ export async function reorderEventStop(eventId: number, stopId: number, fraction
   }
 }
 
-export async function setActiveEventStop(eventId: number, stopId: number | null) : Promise<ActionResponse<null>> {
+export async function setActiveEventStop(eventId: number, stopId: number | null): Promise<ActionResponse<null>> {
   try {
     const res = await apiFetch(API_ROUTES.events.activeStop(eventId), {
       method: "PATCH",
@@ -485,7 +486,7 @@ export async function setActiveEventStop(eventId: number, stopId: number | null)
   }
 }
 
-export async function deleteEventStop(eventId: number, stopId: number) : Promise<ActionResponse<null>> {
+export async function deleteEventStop(eventId: number, stopId: number): Promise<ActionResponse<null>> {
   try {
     const res = await apiFetch(API_ROUTES.events.stops.deleteStop(eventId, stopId), {
       method: "DELETE"
@@ -517,7 +518,7 @@ export async function deleteEventStop(eventId: number, stopId: number) : Promise
   }
 }
 
-export async function updateStopMemberStatus(eventId: number, stopId: number, status: StopStatus) : Promise<ActionResponse<null>> {
+export async function updateStopMemberStatus(eventId: number, stopId: number, status: StopStatus): Promise<ActionResponse<null>> {
   try {
     const res = await apiFetch(API_ROUTES.events.stops.setMemberStatus(eventId, stopId), {
       method: "PATCH",
