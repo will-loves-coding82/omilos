@@ -16,6 +16,10 @@ import (
 	"go.uber.org/zap"
 )
 
+// ErrRemovedFromEventStatus is the "status" in a 403 response when the user was removed from the event.
+// The frontend matches on it to show the removed-from-event page.
+const ErrRemovedFromEventStatus = "removed_from_event"
+
 type EventHandler struct {
 	client *app.EventClient
 }
@@ -128,6 +132,20 @@ func (h *EventHandler) GetEventDetails(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !isMember {
+		// Removed members already know the event exists, so tell them why they lost access.
+		// Everyone else gets a plain 404 so event existence isn't revealed.
+		isRemoved, err := h.client.IsRemovedMember(eventId, user.Id)
+		if err != nil {
+			logger.Events.Error("failed to check removed membership", zap.Int64("eventId", eventId), zap.Int64("userId", user.Id), zap.String("path", r.URL.Path), zap.Error(err))
+			httpio.InternalError(w, r, err)
+			return
+		}
+		if isRemoved {
+			logger.Events.Info("removed member tried to view event", zap.Int64("eventId", eventId), zap.Int64("userId", user.Id))
+			httpio.Error(w, r, http.StatusForbidden, ErrRemovedFromEventStatus, nil)
+			return
+		}
+
 		logger.Events.Warn("user is not a member in the event",
 			zap.Int64("eventId", eventId),
 			zap.Int64("userId", user.Id),
@@ -455,6 +473,43 @@ func (h *EventHandler) InviteEventMember(w http.ResponseWriter, r *http.Request)
 	httpio.JSON(w, r, http.StatusCreated, nil)
 }
 
+func (h *EventHandler) RemoveEventMember(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		logger.Events.Error("no user in context", zap.String("path", r.URL.Path))
+		httpio.InternalError(w, r, errors.New("no user in context"))
+		return
+	}
+
+	eventId, err := parseEventIdPathValue(r)
+	if err != nil {
+		logger.Events.Warn("failed to parse eventId path parameter", zap.String("path", r.URL.Path), zap.Error(err))
+		httpio.BadRequest(w, r, err)
+		return
+	}
+
+	userId, err := parseUserIdPathValue(r)
+	if err != nil {
+		logger.Events.Warn("failed to parse userId path parameter", zap.String("path", r.URL.Path), zap.Error(err))
+		httpio.BadRequest(w, r, err)
+		return
+	}
+
+	if err := h.client.RemoveEventMember(eventId, userId, user.Id); err != nil {
+		if errors.Is(err, app.ErrMemberNotFound) {
+			logger.Events.Warn("member not found or not removable", zap.Int64("eventId", eventId), zap.Int64("userId", userId))
+			httpio.Error(w, r, http.StatusNotFound, "not found", err)
+			return
+		}
+		logger.Events.Error("failed to remove event member", zap.Int64("eventId", eventId), zap.Int64("userId", userId), zap.Error(err))
+		httpio.InternalError(w, r, err)
+		return
+	}
+
+	logger.Events.Info("successfully removed event member", zap.Int64("eventId", eventId), zap.Int64("userId", userId), zap.Int64("removedBy", user.Id))
+	httpio.NoContent(w, r, http.StatusNoContent)
+}
+
 type UpdateEventDetailsBody struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
@@ -550,6 +605,20 @@ func parseEventIdPathValue(r *http.Request) (int64, error) {
 	id, err := strconv.ParseInt(eventId, 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("could not convert eventId path parameter to integer: %v", err)
+	}
+
+	return id, nil
+}
+
+func parseUserIdPathValue(r *http.Request) (int64, error) {
+	userId := r.PathValue("userId")
+	if len(userId) == 0 {
+		return 0, errors.New("userId path parameter is missing")
+	}
+
+	id, err := strconv.ParseInt(userId, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("could not convert userId path parameter to integer: %v", err)
 	}
 
 	return id, nil

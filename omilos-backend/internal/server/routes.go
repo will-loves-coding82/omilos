@@ -104,11 +104,12 @@ func (s *Server) RegisterRoutes(database database.Service) http.Handler {
 				r.Patch("/roles/{userId}", eventHandler.UpdateEventMemberRole)
 			})
 
-			// Only hosts can invite (no non-host role is granted Member:create)
+			// Only hosts can invite or remove (no non-host role is granted Member:create or Member:delete)
 			r.Group(func(r chi.Router) {
 				r.Use(WithResource(app.ResourceSubjectMember))
 				r.Use(EventMiddleware(eventClient, enforcer))
 				r.Post("/members", eventHandler.InviteEventMember)
+				r.Delete("/members/{userId}", eventHandler.RemoveEventMember)
 			})
 
 			r.Group(func(r chi.Router) {

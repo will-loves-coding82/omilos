@@ -17,6 +17,7 @@ import (
 var (
 	ErrEventNotFound          = errors.New("event not found")
 	ErrStopNotFound           = errors.New("stop not found")
+	ErrMemberNotFound         = errors.New("member not found")
 	ErrStopAlreadyExists      = errors.New("stop already added")
 	ErrFractionalIndexTaken   = errors.New("fractional index collision, retry")
 	ErrInvalidFractionalIndex = errors.New("invalid fractional index")
@@ -158,12 +159,12 @@ const getEventsForUserQuery = `
 				)
 				FROM users u
 				WHERE u.id = e.host_id
-				OR u.id IN (SELECT user_id FROM event_members em WHERE event_id = e.id AND em.rsvp_status = 'accepted')
+				OR u.id IN (SELECT user_id FROM event_members em WHERE event_id = e.id AND em.rsvp_status = 'accepted' AND em.removed_at IS NULL)
 			),'[]' 
 		) AS members
 	FROM events e
 	WHERE e.host_id = $1
-	OR e.id IN (SELECT event_id FROM event_members em WHERE em.user_id = $1 AND em.rsvp_status = 'accepted');
+	OR e.id IN (SELECT event_id FROM event_members em WHERE em.user_id = $1 AND em.rsvp_status = 'accepted' AND em.removed_at IS NULL);
 `
 
 const getEventDetailsQuery = `
@@ -189,7 +190,7 @@ const getEventMembersQuery = `
 		) AS user
 	FROM event_members em
 	JOIN users u ON u.id = em.user_id
-	WHERE em.event_id = $1
+	WHERE em.event_id = $1 AND em.removed_at IS NULL
 	ORDER BY em.created_at, u.id;
 `
 
@@ -219,8 +220,16 @@ const isEventMemberQuery = `
 		WHERE e.id = $1
 		AND (
 			e.host_id = $2
-			OR e.id IN (SELECT event_id FROM event_members em WHERE em.user_id = $2 AND em.rsvp_status = 'accepted')
+			OR e.id IN (SELECT event_id FROM event_members em WHERE em.user_id = $2 AND em.rsvp_status = 'accepted' AND em.removed_at IS NULL)
 		)
+	);
+`
+
+const isRemovedMemberQuery = `
+	SELECT EXISTS (
+		SELECT 1
+		FROM event_members
+		WHERE event_id = $1 AND user_id = $2 AND removed_at IS NOT NULL
 	);
 `
 
@@ -238,14 +247,22 @@ const updateEventMemberRoleQuery = `
 	AND user_id = $3;
 `
 
+const removeEventMemberQuery = `
+	UPDATE event_members
+	SET 
+		removed_at = NOW(),
+		removed_by = $3
+	WHERE user_id = $1 AND event_id = $2 AND removed_at IS NULL AND member_role <> 'host';
+`
+
 // Invites a user to an event as a pending 'viewer'. Users who previously
 // declined are re-invited; existing pending/accepted members are left as-is.
 const inviteEventMemberQuery = `
 	INSERT INTO event_members (user_id, event_id, member_role, status_updated_at)
 	VALUES ($1, $2, 'viewer', NOW())
 	ON CONFLICT (user_id, event_id) DO UPDATE
-	SET rsvp_status = 'pending', status_updated_at = NOW()
-	WHERE event_members.rsvp_status = 'declined';
+	SET rsvp_status = 'pending', status_updated_at = NOW(), removed_at = NULL, removed_by = NULL
+	WHERE event_members.rsvp_status = 'declined' OR event_members.removed_at IS NOT NULL;
 `
 
 const updateEventDetailsQuery = `
@@ -389,6 +406,18 @@ func (e *EventClient) IsEventMember(eventId int64, userId int64) (bool, error) {
 	return isMember, nil
 }
 
+// IsRemovedMember reports whether a host removed userId from eventId (and hasn't re-invited them).
+// Used to tell a removed user why they lost access, instead of a generic not found.
+func (e *EventClient) IsRemovedMember(eventId int64, userId int64) (bool, error) {
+	var isRemoved bool
+	err := e.db.Conn().Get(&isRemoved, isRemovedMemberQuery, eventId, userId)
+	if err != nil {
+		return false, err
+	}
+
+	return isRemoved, nil
+}
+
 // GetEventMemberRole gets the user's role in a specific event.
 // This is used in the second step of the event middleware check.
 func (e *EventClient) GetEventMemberRole(eventId int64, userId int64) (MemberRole, error) {
@@ -419,6 +448,26 @@ func (e *EventClient) UpdateEventMemberRole(eventId int64, userId int64, newRole
 func (e *EventClient) InviteEventMember(eventId int64, userId int64) error {
 	_, err := e.db.Conn().Exec(inviteEventMemberQuery, userId, eventId)
 	return err
+}
+
+// RemoveEventMember is a host-only action that soft-deletes a member from an event.
+// Returns ErrMemberNotFound if the user isn't a removable member (not in the event,
+// already removed, or the host).
+func (e *EventClient) RemoveEventMember(eventId int64, userId int64, removedBy int64) error {
+	res, err := e.db.Conn().Exec(removeEventMemberQuery, userId, eventId, removedBy)
+	if err != nil {
+		return err
+	}
+
+	rowsAffected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return ErrMemberNotFound
+	}
+
+	return nil
 }
 
 // UpdateEventDetails is a host-only action that overwrites an event's

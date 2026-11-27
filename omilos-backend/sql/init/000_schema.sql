@@ -59,6 +59,8 @@ CREATE TABLE event_members (
   member_role e_member_role DEFAULT 'viewer' NOT NULL,
   status_updated_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  removed_at TIMESTAMPTZ,
+  removed_by INTEGER,
   PRIMARY KEY(user_id, event_id),
   CONSTRAINT fk_user_id FOREIGN KEY(user_id) REFERENCES users(id),
   CONSTRAINT fk_event_id FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE

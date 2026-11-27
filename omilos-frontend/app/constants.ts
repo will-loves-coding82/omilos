@@ -25,7 +25,8 @@ export const createApiRoutes = (baseUrl: string) => {
       members: {
         list: (eventId: number) => `${baseUrl}/events/${eventId}/members`,
         invite: (eventId: number) => `${baseUrl}/events/${eventId}/members`,
-        role: (eventId: number) => `${baseUrl}/events/${eventId}/members/role`
+        role: (eventId: number) => `${baseUrl}/events/${eventId}/members/role`,
+        remove: (eventId: number, userId: number) => `${baseUrl}/events/${eventId}/members/${userId}`
       },
       activeStop: (eventId: number) => `${baseUrl}/events/${eventId}/stops/active`,
 

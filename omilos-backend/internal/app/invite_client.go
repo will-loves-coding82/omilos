@@ -70,16 +70,20 @@ const resendInviteQuery = `
 	UPDATE event_members
 	SET 
 		rsvp_status = 'pending', 
-		status_updated_at = NOW()
+		status_updated_at = NOW(),
+		removed_at = NULL,
+		removed_by = NULL
 	WHERE user_id = $1 AND event_id = $2;
 `
 
+// Removed members can't accept their way back in; the host has to re-invite them,
+// which clears removed_at.
 const acceptInviteQuery = `
 	UPDATE event_members
-	SET 
-		rsvp_status = 'accepted', 
+	SET
+		rsvp_status = 'accepted',
 		status_updated_at = NOW()
-	WHERE user_id = $1 AND event_id = $2;
+	WHERE user_id = $1 AND event_id = $2 AND removed_at IS NULL;
 `
 
 const declineInviteQuery = `

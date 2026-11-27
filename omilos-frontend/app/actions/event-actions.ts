@@ -165,6 +165,14 @@ export async function getEventDetails(slug: string): Promise<ActionResponse<{ ev
       return { success: false, data: { event: null }, message: "not_found" }
     }
 
+    // The backend returns 403 { status: "removed_from_event" } when a host removed this user
+    if (res.status === 403) {
+      const body = await res.json().catch(() => null)
+      if (body?.status === "removed_from_event") {
+        return { success: false, data: { event: null }, message: "removed_from_event" }
+      }
+    }
+
     if (!res.ok) {
       const body = await res.text()
       console.error("Get event detailed failed:", res.status, body)
@@ -235,6 +243,39 @@ export async function updateEventMemberRole(eventId: number, memberId: number, n
     }
   } catch (err) {
     console.error("Error updating event member role:", err)
+    return {
+      success: false,
+      data: null,
+      message: err instanceof Error ? err.message : "An unknown error occurred",
+    }
+  }
+}
+
+export async function removeEventMember(eventId: number, userId: number): Promise<ActionResponse<null>> {
+  try {
+    const res = await apiFetch(API_ROUTES.events.members.remove(eventId, userId), {
+      method: "DELETE",
+    })
+
+    if (!res.ok) {
+      const body = await res.text()
+      console.error("Remove event member failed:", res.status, body)
+      return {
+        success: false,
+        data: null,
+        message: res.status === 404 ? "Member not found or can't be removed" : "Failed to remove event member",
+      }
+    }
+
+    // Refresh everyone's member list
+    await publishEventMessage(eventId, { type: "members" })
+
+    return {
+      success: true,
+      data: null,
+    }
+  } catch (err) {
+    console.error("Error removing event member:", err)
     return {
       success: false,
       data: null,

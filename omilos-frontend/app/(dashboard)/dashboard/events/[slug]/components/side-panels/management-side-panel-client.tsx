@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { DragDropProvider } from '@dnd-kit/react';
 import { useSortable } from '@dnd-kit/react/sortable';
 import { move } from '@dnd-kit/helpers';
-import { CheckIcon, ChevronDownIcon, EllipsisVertical, FilterIcon, GripVertical, PanelBottomClose, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, Trash2, UserCircle, UserRoundPlus } from "lucide-react";
+import { createPortal } from "react-dom";
+import { CheckIcon, ChevronDownIcon, EllipsisVertical, FilterIcon, GripVertical, PanelBottomClose, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, Trash2, UserCircle, UserRoundPlus, X } from "lucide-react";
 import { ClientEventMember, ClientEventStop } from "@/app/types/client-types";
 import TabButton from "../../../components/tab-button";
 import Image from "next/image";
@@ -14,7 +15,7 @@ import { Listbox, ListboxButton, ListboxOption, ListboxOptions } from '@headless
 import clsx from 'clsx'
 import { AppAbility, Can } from "@/app/providers/ability-provider";
 import { MemberRole } from "@/app/types/api-types";
-import { updateEventMemberRole } from "@/app/actions/event-actions";
+import { removeEventMember, updateEventMemberRole } from "@/app/actions/event-actions";
 import { generateKeyBetween } from "jittered-fractional-indexing";
 import { useQueryClient } from "@tanstack/react-query";
 import { membersKey, stopsKey } from "@/app/providers/query-keys";
@@ -90,6 +91,10 @@ export default function EventManagementSidePanelClient({ eventId, members, event
         .some((field) => field?.toLowerCase().includes(normalizedQuery));
     })
     .sort((a, b) => a.rsvp_status.localeCompare(b.rsvp_status));
+
+  // Pending invitees get their own list beneath everyone else
+  const pendingMembers = filteredMembers.filter((m) => m.rsvp_status === "pending");
+  const participantMembers = filteredMembers.filter((m) => m.rsvp_status !== "pending");
 
   // Expose how much horizontal space this panel takes as a CSS variable so other
   // overlays (e.g. the map's search box) can position around it. On mobile the panel
@@ -261,7 +266,7 @@ export default function EventManagementSidePanelClient({ eventId, members, event
 
               <ul className="flex flex-col gap-4">
                 {
-                  filteredMembers.map((member) => (
+                  participantMembers.map((member) => (
                     <MemberCard eventId={eventId} key={member.user.clerk_id} member={member} />
                   ))
                 }
@@ -269,6 +274,20 @@ export default function EventManagementSidePanelClient({ eventId, members, event
                   <p className="text-sm text-text-secondary text-center mt-4">No participants match your filters</p>
                 )}
               </ul>
+
+              {pendingMembers.length > 0 && (
+                <section aria-labelledby="pending-invites-heading" className="flex flex-col gap-4 pt-4 border-t border-border-primary">
+                  <h3 id="pending-invites-heading" className="flex items-center gap-2 text-sm font-medium text-text-secondary">
+                    Pending invites
+                    <span className="rounded-full bg-bg-secondary px-2 py-0.5 text-xs">{pendingMembers.length}</span>
+                  </h3>
+                  <ul className="flex flex-col gap-4">
+                    {pendingMembers.map((member) => (
+                      <MemberCard eventId={eventId} key={member.user.clerk_id} member={member} />
+                    ))}
+                  </ul>
+                </section>
+              )}
             </div>
           }
         </section>
@@ -307,9 +326,46 @@ function MemberCard({ eventId, member }: { eventId: number, member: ClientEventM
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [selectedRole, setSelectedRole] = useState<Omit<MemberRole, 'host'>>(member.member_role);
 
-  const menuRef = useRef<HTMLButtonElement>(null);
+  const [isConfirmRemoveOpen, setIsConfirmRemoveOpen] = useState(false);
+  const [isRemoving, setIsRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+
+  // Wraps both the ellipsis button and the menu, so clicking a menu item doesn't count as "outside"
+  const menuRef = useRef<HTMLDivElement>(null);
   const ability = useAbility<AppAbility>();
   const queryClient = useQueryClient();
+
+  function openRemoveConfirm() {
+    setIsMenuOpen(false);
+    setRemoveError(null);
+    setIsConfirmRemoveOpen(true);
+  }
+
+  function closeRemoveConfirm() {
+    if (isRemoving) return;
+    setIsConfirmRemoveOpen(false);
+  }
+
+  async function onRemoveMember() {
+    setIsRemoving(true);
+    setRemoveError(null);
+    try {
+      const res = await removeEventMember(eventId, member.user.id);
+      if (!res.success) {
+        setRemoveError(res.message ?? "Failed to remove member");
+        return;
+      }
+      // Drop them from the shared members cache right away; other clients refetch via the "members" message
+      queryClient.setQueryData<ClientEventMember[]>(membersKey(eventId), (old) =>
+        old?.filter((m) => m.user.id !== member.user.id),
+      );
+      setIsConfirmRemoveOpen(false);
+    } catch (err) {
+      setRemoveError(err instanceof Error ? err.message : "Failed to remove member");
+    } finally {
+      setIsRemoving(false);
+    }
+  }
 
   useEffect(() => {
     if (!isMenuOpen) return;
@@ -364,7 +420,7 @@ function MemberCard({ eventId, member }: { eventId: number, member: ClientEventM
       </div>
 
 
-      <div className="relative">
+      <div className="relative" ref={menuRef}>
         <span className="flex gap-2">
           {member.member_role === "host" &&
             <div className="w-fit h-fit flex justify-center items-center bg-bg-info px-3 py-1 rounded-lg text-md text-white">
@@ -414,7 +470,9 @@ function MemberCard({ eventId, member }: { eventId: number, member: ClientEventM
           }
 
           <button
-            ref={menuRef}
+            aria-label={`Options for ${member.user.username}`}
+            aria-haspopup="menu"
+            aria-expanded={isMenuOpen}
             onClick={(e) => {
               e.stopPropagation();
               setIsMenuOpen(prev => !prev);
@@ -443,21 +501,85 @@ function MemberCard({ eventId, member }: { eventId: number, member: ClientEventM
                 <UserCircle size={16} />
                 Info
               </button>
-              <Can I='update' a='Member'>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                  }}
-                  className="w-full flex items-center rounded-b-xl gap-2 px-3 py-2 text-sm font-medium text-text-danger hover:bg-bg-secondary hover:cursor-pointer"
-                >
-                  <Trash2 size={16} />
-                  Remove
-                </button>
-              </Can>
+              {/* Host-only, matching the backend's Member:delete rule; the host can't be removed */}
+              {member.member_role !== "host" &&
+                <Can I='delete' a='Member'>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openRemoveConfirm();
+                    }}
+                    className="w-full flex items-center rounded-b-xl gap-2 px-3 py-2 text-sm font-medium text-text-danger hover:bg-bg-secondary hover:cursor-pointer"
+                  >
+                    <Trash2 size={16} />
+                    Remove
+                  </button>
+                </Can>
+              }
             </motion.div>
           }
         </AnimatePresence>
       </div>
+
+      {/* Portaled to <body>: the panel's transform would otherwise trap this fixed modal inside it */}
+      {isConfirmRemoveOpen && createPortal(
+        <AnimatePresence>
+          <motion.div
+            key="remove-member-backdrop"
+            className="fixed inset-0 bg-black/60 z-50"
+            onClick={closeRemoveConfirm}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+          />
+          <motion.div
+            key="remove-member-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby={`remove-member-title-${member.user.id}`}
+            className="fixed top-1/2 left-1/2 z-50 h-fit w-[400px] max-w-[calc(100vw-2rem)] bg-bg-primary border-1 border-border-primary rounded-xl shadow-md overflow-hidden p-4"
+            initial={{ opacity: 0, scale: 0.95, x: "-50%", y: "-50%" }}
+            animate={{ opacity: 1, scale: 1, x: "-50%", y: "-50%" }}
+            exit={{ opacity: 0, scale: 0.95, x: "-50%", y: "-50%" }}
+            transition={{ duration: 0.15 }}
+          >
+            <section className="flex flex-col gap-6 w-full">
+              <div className="flex w-full justify-between">
+                <header>
+                  <h2 id={`remove-member-title-${member.user.id}`} className="text-xl font-medium">Remove participant?</h2>
+                  <p className="text-text-secondary text-md">They&apos;ll lose access until you invite them again</p>
+                </header>
+                <button onClick={closeRemoveConfirm} aria-label="Dismiss" className="hover:cursor-pointer hover:bg-bg-tertiary bg-bg-secondary rounded-md p-2 w-fit h-fit"><X strokeWidth={3} size={16} /></button>
+              </div>
+
+              <div className="flex items-center gap-3 p-3 bg-bg-secondary rounded-md">
+                {member.user.image_url &&
+                  <Image width={32} height={32} className="rounded-full" alt="" src={member.user.image_url} />
+                }
+                <div className="flex flex-col">
+                  <p className="text-text-primary text-md">{member.user.username}</p>
+                  <p className="text-text-secondary text-xs">{member.user.first_name + ' ' + member.user.last_name}</p>
+                </div>
+              </div>
+
+              {removeError && <p role="alert" className="text-text-danger text-sm">{removeError}</p>}
+
+              <div className="flex gap-4">
+                <button onClick={closeRemoveConfirm} disabled={isRemoving} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-full py-2 px-4 rounded-lg disabled:opacity-50">Cancel</button>
+                <button
+                  onClick={onRemoveMember}
+                  disabled={isRemoving}
+                  className="bg-bg-danger text-white hover:opacity-90 hover:cursor-pointer w-full py-2 px-4 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isRemoving ? "Removing…" : "Remove"}
+                </button>
+              </div>
+            </section>
+          </motion.div>
+        </AnimatePresence>,
+        document.body,
+      )}
     </div>
   )
 }
