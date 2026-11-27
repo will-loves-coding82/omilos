@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { DragDropProvider } from '@dnd-kit/react';
 import { useSortable } from '@dnd-kit/react/sortable';
 import { move } from '@dnd-kit/helpers';
@@ -28,18 +28,49 @@ const PANEL_WIDTH_DESKTOP = "374px";
 const COLLAPSED_OFFSET_DESKTOP = "3.5rem";
 const PANEL_ID = "event-management-panel";
 
-// Tracks the md breakpoint (Tailwind's 768px). Server snapshot is false (mobile-first);
-// it only drives the --panel-width offset and `inert`, never layout classes.
+// Mobile bottom sheet snap points, as a fraction of the map area's height.
+// "full" leaves room for the on-screen keyboard while searching.
+type SheetSnap = "collapsed" | "half" | "full";
+const SHEET_HALF = 0.5;
+const SHEET_FULL = 0.9;
+// Movement needed before a press on the header counts as a drag rather than a tap
+const DRAG_THRESHOLD_PX = 6;
+
+function sheetHeightFor(snap: SheetSnap) {
+  if (snap === "collapsed") return "var(--sheet-peek)";
+  return `${(snap === "full" ? SHEET_FULL : SHEET_HALF) * 100}%`;
+}
+
+// Same breakpoint as Tailwind's `md:` prefix, so JS and CSS agree on what "desktop" means
 const DESKTOP_QUERY = "(min-width: 768px)";
+
+// Subscribe function for useSyncExternalStore. React passes in `onChange` and calls this
+// once on mount; we tell the browser to call `onChange` whenever the query's result flips
+// (crossing 768px), not on every resize. The returned function is the cleanup React runs
+// on unmount, so the listener doesn't outlive the component.
 function subscribeToDesktop(onChange: () => void) {
   const mediaQuery = window.matchMedia(DESKTOP_QUERY);
   mediaQuery.addEventListener("change", onChange);
   return () => mediaQuery.removeEventListener("change", onChange);
 }
+
+/**
+ * Returns true when the viewport is at least 768px wide, and re-renders the component
+ * when that changes. useSyncExternalStore is React's hook for reading values that live
+ * outside React (here, the browser's media query); it avoids the stale or torn values a
+ * useState + useEffect version can show during concurrent rendering.
+ */
 function useIsDesktop() {
   return useSyncExternalStore(
+    // 1. How to listen for changes (see subscribeToDesktop above)
     subscribeToDesktop,
+    // 2. Client snapshot: the current value. React calls it on every render and after each
+    //    change event, and re-renders only if the result differs. It returns a primitive
+    //    boolean; a new object each call would look "changed" every time and loop forever.
     () => window.matchMedia(DESKTOP_QUERY).matches,
+    // 3. Server snapshot: used during SSR and for the first client render
+    //    during hydration, so the client matches the server HTML. False = mobile-first;
+    //    on desktop the value flips to true right after hydration.
     () => false,
   );
 }
@@ -108,36 +139,145 @@ export default function EventManagementSidePanelClient({ eventId, members, event
     return () => document.documentElement.style.setProperty('--panel-width', '0px');
   }, []);
 
+  // Mobile only: whether the open sheet is at the tall (90%) snap instead of half height
+  const [isSheetFull, setIsSheetFull] = useState(false);
+  const sheetSnap: SheetSnap = !isOpen ? "collapsed" : isSheetFull ? "full" : "half";
+
+  function applySheetSnap(snap: SheetSnap) {
+    setIsOpen(snap !== "collapsed");
+    setIsSheetFull(snap === "full");
+  }
+
   // Tapping a tab on the collapsed mobile sheet also slides it back up
   function onSelectTab(tab: string) {
     setActiveTab(tab);
     setIsOpen(true);
   }
 
+  // --- Mobile sheet dragging (header is the handle) ---
+  // During a drag the height is written straight to the element (no re-render per frame),
+  // then on release it snaps to the nearest snap point through state.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startHeight: number;
+    minHeight: number;
+    containerHeight: number;
+    isDragging: boolean;
+  } | null>(null);
+
+  // A drag that ends over a tab or button shouldn't also count as a click on it
+  const suppressClickRef = useRef(false);
+
+  function onSheetPointerDown(e: ReactPointerEvent<HTMLElement>) {
+    suppressClickRef.current = false;
+    if (isDesktop || e.button !== 0) return;
+    const panel = panelRef.current;
+    const container = panel?.offsetParent as HTMLElement | null;
+    if (!panel || !container) return;
+
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startHeight: panel.getBoundingClientRect().height,
+      minHeight: e.currentTarget.offsetHeight,
+      containerHeight: container.clientHeight,
+      isDragging: false,
+    };
+  }
+
+  function onSheetPointerMove(e: ReactPointerEvent<HTMLElement>) {
+    const drag = dragRef.current;
+    const panel = panelRef.current;
+    if (!drag || !panel || drag.pointerId !== e.pointerId) return;
+
+    const deltaY = e.clientY - drag.startY;
+    if (!drag.isDragging) {
+      if (Math.abs(deltaY) < DRAG_THRESHOLD_PX) return;
+      drag.isDragging = true;
+      // Capture only once it's a real drag, so plain taps still reach the tabs and toggle
+      e.currentTarget.setPointerCapture(e.pointerId);
+      panel.style.transition = "none"; // follow the finger 1:1
+    }
+
+    const maxHeight = drag.containerHeight * SHEET_FULL;
+    const height = Math.min(Math.max(drag.startHeight - deltaY, drag.minHeight), maxHeight);
+    panel.style.setProperty("--sheet-height", `${height}px`);
+  }
+
+  function onSheetPointerEnd(e: ReactPointerEvent<HTMLElement>) {
+    const drag = dragRef.current;
+    const panel = panelRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    if (!drag.isDragging || !panel) return;
+
+    suppressClickRef.current = true;
+    const height = panel.getBoundingClientRect().height;
+    const snapHeights: [SheetSnap, number][] = [
+      ["collapsed", drag.minHeight],
+      ["half", drag.containerHeight * SHEET_HALF],
+      ["full", drag.containerHeight * SHEET_FULL],
+    ];
+    const [nearest] = snapHeights.reduce((best, candidate) =>
+      Math.abs(candidate[1] - height) < Math.abs(best[1] - height) ? candidate : best,
+    );
+
+    // Re-enable the transition and set the snapped height directly as well: if the snap
+    // equals the current state, React won't re-render and the dragged px value would stick.
+    panel.style.transition = "";
+    panel.style.setProperty("--sheet-height", sheetHeightFor(nearest));
+    applySheetSnap(nearest);
+  }
+
+  function onSheetClickCapture(e: ReactMouseEvent<HTMLElement>) {
+    if (!suppressClickRef.current) return;
+    suppressClickRef.current = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
   return (
     <>
       <div
+        ref={panelRef}
         id={PANEL_ID}
         // Fully off-screen on collapsed desktop, so keep its controls out of the tab order.
         // On mobile the header stays visible, so only the content section is made inert.
         inert={!isOpen && isDesktop}
+        // Mobile height comes from the snap point; desktop ignores it (md:h-full)
+        style={{ "--sheet-height": sheetHeightFor(sheetSnap) } as CSSProperties}
         className={clsx(
-          "absolute z-10 flex flex-col bg-bg-primary transition-transform duration-300 ease-out",
-          // Mobile: bottom sheet; collapsed leaves only the header (--sheet-peek) visible
-          "inset-x-0 bottom-0 h-[50%] rounded-t-2xl shadow-[0_-4px_12px_rgba(0,0,0,0.12)]",
-          isOpen ? "translate-y-0" : "translate-y-[calc(100%-var(--sheet-peek))]",
+          "absolute z-10 flex flex-col bg-bg-primary duration-300 ease-out",
+          // Mobile: bottom sheet that grows upward; collapsed leaves only the header (--sheet-peek)
+          "inset-x-0 bottom-0 h-[var(--sheet-height)] transition-[height] rounded-t-2xl shadow-[0_-4px_12px_rgba(0,0,0,0.12)]",
           // Desktop: left drawer that slides fully out to the left
-          "md:inset-auto md:top-0 md:left-0 md:h-full md:w-[374px] md:rounded-none md:shadow-md md:translate-y-0",
+          "md:inset-auto md:top-0 md:left-0 md:h-full md:w-[374px] md:transition-transform md:rounded-none md:shadow-md",
           isOpen ? "md:translate-x-0" : "md:-translate-x-full",
         )}
       >
 
-        <section className="flex items-center gap-4 h-[var(--sheet-peek)] px-4 shrink-0 border-b border-border-primary bg-bg-primary rounded-t-2xl md:rounded-none">
+        <section
+          // Mobile: the whole header is the drag handle
+          onPointerDown={onSheetPointerDown}
+          onPointerMove={onSheetPointerMove}
+          onPointerUp={onSheetPointerEnd}
+          onPointerCancel={onSheetPointerEnd}
+          onClickCapture={onSheetClickCapture}
+          className="relative flex items-center gap-4 h-[var(--sheet-peek)] px-4 shrink-0 border-b border-border-primary bg-bg-primary rounded-t-2xl touch-none select-none md:touch-auto md:select-auto md:rounded-none"
+        >
+          {/* Grab handle hint */}
+          <span aria-hidden="true" className="md:hidden absolute top-1.5 left-1/2 -translate-x-1/2 h-1 w-10 rounded-full bg-bg-tertiary" />
+
           <TabButton label="Stops" activeTab={activeTab} onClick={onSelectTab} />
           <TabButton label="Participants" activeTab={activeTab} onClick={onSelectTab} />
 
           <button
-            onClick={() => setIsOpen(prev => !prev)}
+            onClick={() => {
+              setIsOpen(prev => !prev);
+              setIsSheetFull(false);
+            }}
             aria-expanded={isOpen}
             aria-controls={PANEL_ID}
             aria-label={isOpen ? "Collapse panel" : "Expand panel"}
@@ -210,7 +350,10 @@ export default function EventManagementSidePanelClient({ eventId, members, event
             <div className="flex flex-col gap-8">
               <span className="flex gap-2 justify-evenly items-center">
                 <input
-                  autoFocus
+                  // Autofocus would pop the keyboard (and expand the sheet) just from opening the tab on mobile
+                  autoFocus={isDesktop}
+                  // Mobile: grow the sheet to 90% so the list stays visible above the keyboard
+                  onFocus={() => { if (!isDesktop) applySheetSnap("full"); }}
                   placeholder="Search participants"
                   value={participantQuery}
                   onChange={(e) => setParticipantQuery(e.target.value)}
