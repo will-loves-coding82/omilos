@@ -22,7 +22,8 @@ import 'mapbox-gl/dist/mapbox-gl.css';
 import type { Point } from 'geojson';
 
 import { useEventChannel } from '../../hooks/use-event-channel';
-import MemberLocationMarkers from './member-location-markers';
+import MemberLocationMarkers, { useMemberLocations } from './member-location-markers';
+import MemberDetailsSidePanel from '../side-panels/member-details-side-panel-client';
 
 import { UserButton, useUser } from '@clerk/nextjs';
 import { Check, ChevronDown, CircleCheck, Info, MapPin, MapPinOff, Maximize2, RefreshCw, Minimize2, PanelRightClose, PanelRightOpen, TriangleAlert, X } from 'lucide-react';
@@ -148,6 +149,32 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
   // Set when someone changes our role; our permissions are stale until the page reloads
   const [roleChangedTo, setRoleChangedTo] = useState<MemberRole | null>(null);
   const myUserId = eventMembers.find(m => m.user.clerk_id === clerkUser?.id)?.user.id;
+
+  // Live member locations (ours too while sharing), keyed by Clerk id
+  const memberLocations = useMemberLocations(eventId, isSharingLocation);
+
+  // Participant drawer. Stores the Clerk id, not the member object, so the drawer always
+  // shows the live member from the query (role changes, removals).
+  const [selectedMemberClerkId, setSelectedMemberClerkId] = useState<string | null>(null);
+  const [isMemberPanelOpen, setIsMemberPanelOpen] = useState(false);
+  const selectedMember = eventMembers.find(m => m.user.clerk_id === selectedMemberClerkId);
+
+  // Pans and zooms to a member's last known position; no-op if they aren't sharing
+  function locateMember(clerkId: string) {
+    const loc = memberLocations[clerkId];
+    if (!loc) return;
+    mapRef.current?.getMap().flyTo({ center: [loc.lng, loc.lat], zoom: 16 });
+  }
+
+  // Shared by the participant list and the map markers
+  function selectMember(member: ClientEventMember) {
+    setSelectedMemberClerkId(member.user.clerk_id);
+    setIsMemberPanelOpen(true);
+    // Only one right-side drawer at a time
+    setIsEventStopPanelOpen(false);
+    setIsEventDetailsPanelOpen(false);
+    locateMember(member.user.clerk_id);
+  }
 
   // Real-time updates: refetches stops/members/event when other members make changes
   useEventChannel(eventId, slug, {
@@ -425,7 +452,7 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
         {isSharingLocation ? <MapPin size={14} /> : <MapPinOff size={14} />}
         {isSharingLocation ? 'Sharing location' : 'Share location'}
       </button>
-      <button onClick={() => setIsEventDetailsPanelOpen(true)} className='bg-button-primary hover:cursor-pointer border-1 border-border-transparent text-white text-sm rounded-lg px-4 py-1'>Info</button>
+      <button onClick={() => { setIsEventDetailsPanelOpen(true); setIsMemberPanelOpen(false); }} className='bg-button-primary hover:cursor-pointer border-1 border-border-transparent text-white text-sm rounded-lg px-4 py-1'>Info</button>
     </span>
   )
 
@@ -542,7 +569,29 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
 
 
       {/* Left panel that manages all the stops and participants */}
-      <EventManagementSidePanel eventId={event.id} eventStops={eventStops} members={eventMembers} onMoveStop={moveStop.mutate} onSelectStop={selectEventStop} activeStopId={openStopId} activeEventStopId={activeStopId} />
+      <EventManagementSidePanel
+        eventId={event.id}
+        eventStops={eventStops}
+        members={eventMembers}
+        onMoveStop={moveStop.mutate}
+        onSelectStop={selectEventStop}
+        activeStopId={openStopId}
+        activeEventStopId={activeStopId}
+        memberLocations={memberLocations}
+        selectedMemberClerkId={isMemberPanelOpen ? selectedMemberClerkId : null}
+        onSelectMember={selectMember}
+      />
+
+      {/* Dismissable right panel that shows a selected participant */}
+      {selectedMember && (
+        <MemberDetailsSidePanel
+          member={selectedMember}
+          location={memberLocations[selectedMember.user.clerk_id]}
+          isOpen={isMemberPanelOpen}
+          onDismiss={() => setIsMemberPanelOpen(false)}
+          onLocate={() => locateMember(selectedMember.user.clerk_id)}
+        />
+      )}
 
       {/* Dismissable right panel that shows the event details */}
       <EventDetailsSidePanel event={event} members={eventMembers} isOpen={isEventDetailsPanelOpen} onDismiss={onDismissEventDetailsPanel} />
@@ -747,7 +796,7 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
                           </Listbox>
 
                           <button
-                            onClick={() => { setSelectedEventStop(s); setIsEventStopPanelOpen(prev => !prev); }}
+                            onClick={() => { setSelectedEventStop(s); setIsEventStopPanelOpen(prev => !prev); setIsMemberPanelOpen(false); }}
                             className='self-start hover:cursor-pointer bg-button-secondary hover:bg-button-tertiary rounded-lg p-2.5 transition-colors'
                             aria-label='View stop details'
                           >
@@ -845,7 +894,12 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
               </div>
             ))
           }
-          <MemberLocationMarkers eventId={eventId} members={eventMembers} isSharing={isSharingLocation} />
+          <MemberLocationMarkers
+            locations={memberLocations}
+            members={eventMembers}
+            selectedClerkId={isMemberPanelOpen ? selectedMemberClerkId : null}
+            onSelectMember={selectMember}
+          />
 
           <NavigationControl position='bottom-right' />
         </Map>

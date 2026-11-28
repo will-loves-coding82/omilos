@@ -21,6 +21,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { membersKey, stopsKey } from "@/app/providers/query-keys";
 import { MoveStopVars } from "../details/event-details-client";
 import { InviteMembersModal } from "./invite-members-modal";
+import type { MemberLocations } from "../details/member-location-markers";
 
 const PANEL_WIDTH_DESKTOP = "374px";
 // Space reserved for the floating "expand" button while the desktop drawer is collapsed,
@@ -91,6 +92,9 @@ type EventSidePanelProps = {
   onSelectStop: (stop: ClientEventStop) => void;
   activeStopId: string | null;
   activeEventStopId: number | null;
+  memberLocations: MemberLocations;
+  selectedMemberClerkId: string | null;
+  onSelectMember: (member: ClientEventMember) => void;
 };
 
 export type PersistedStop = ClientEventStop & { id: number; fractional_index: string };
@@ -99,7 +103,7 @@ export function isPersisted(s: ClientEventStop): s is PersistedStop {
   return s.id !== undefined && !!s.fractional_index;
 }
 
-export default function EventManagementSidePanelClient({ eventId, members, eventStops, onMoveStop, onSelectStop, activeStopId, activeEventStopId }: EventSidePanelProps) {
+export default function EventManagementSidePanelClient({ eventId, members, eventStops, onMoveStop, onSelectStop, activeStopId, activeEventStopId, memberLocations, selectedMemberClerkId, onSelectMember }: EventSidePanelProps) {
   const queryClient = useQueryClient();
 
   const [activeTab, setActiveTab] = useState<string>("Stops");
@@ -146,6 +150,24 @@ export default function EventManagementSidePanelClient({ eventId, members, event
   function applySheetSnap(snap: SheetSnap) {
     setIsOpen(snap !== "collapsed");
     setIsSheetFull(snap === "full");
+  }
+
+  // Selecting a member pans the map and opens their drawer, so shrink a full (90%) sheet to
+  // half to keep the map visible. A collapsed sheet stays collapsed. Desktop ignores isSheetFull.
+  //
+  // Map-marker clicks happen outside this panel, so react to the selection changing. This is
+  // React's "adjust state when a prop changes" pattern: compare with the previous value during
+  // render instead of in an effect, which would render once with the stale height first.
+  const [prevSelectedMemberClerkId, setPrevSelectedMemberClerkId] = useState(selectedMemberClerkId);
+  if (prevSelectedMemberClerkId !== selectedMemberClerkId) {
+    setPrevSelectedMemberClerkId(selectedMemberClerkId);
+    if (selectedMemberClerkId) setIsSheetFull(false);
+  }
+
+  // List clicks shrink directly too, which also covers re-selecting the member already shown
+  function onSelectMemberFromList(member: ClientEventMember) {
+    setIsSheetFull(false);
+    onSelectMember(member);
   }
 
   // Tapping a tab on the collapsed mobile sheet also slides it back up
@@ -410,7 +432,14 @@ export default function EventManagementSidePanelClient({ eventId, members, event
               <ul className="flex flex-col gap-4">
                 {
                   participantMembers.map((member) => (
-                    <MemberCard eventId={eventId} key={member.user.clerk_id} member={member} />
+                    <MemberCard
+                      eventId={eventId}
+                      key={member.user.clerk_id}
+                      member={member}
+                      isSharingLocation={member.user.clerk_id in memberLocations}
+                      isSelected={selectedMemberClerkId === member.user.clerk_id}
+                      onSelect={onSelectMemberFromList}
+                    />
                   ))
                 }
                 {(normalizedQuery || roleFilter !== "all") && filteredMembers.length === 0 && (
@@ -426,7 +455,14 @@ export default function EventManagementSidePanelClient({ eventId, members, event
                   </h3>
                   <ul className="flex flex-col gap-4">
                     {pendingMembers.map((member) => (
-                      <MemberCard eventId={eventId} key={member.user.clerk_id} member={member} />
+                      <MemberCard
+                        eventId={eventId}
+                        key={member.user.clerk_id}
+                        member={member}
+                        isSharingLocation={member.user.clerk_id in memberLocations}
+                        isSelected={selectedMemberClerkId === member.user.clerk_id}
+                        onSelect={onSelectMemberFromList}
+                      />
                     ))}
                   </ul>
                 </section>
@@ -465,7 +501,15 @@ export default function EventManagementSidePanelClient({ eventId, members, event
   );
 }
 
-function MemberCard({ eventId, member }: { eventId: number, member: ClientEventMember }) {
+type MemberCardProps = {
+  eventId: number,
+  member: ClientEventMember,
+  isSharingLocation: boolean,
+  isSelected: boolean,
+  onSelect: (member: ClientEventMember) => void,
+};
+
+function MemberCard({ eventId, member, isSharingLocation, isSelected, onSelect }: MemberCardProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [selectedRole, setSelectedRole] = useState<Omit<MemberRole, 'host'>>(member.member_role);
 
@@ -544,23 +588,42 @@ function MemberCard({ eventId, member }: { eventId: number, member: ClientEventM
   }
 
   return (
-    <div className="flex justify-between items-center w-full" key={member.user.id}>
-      <div className="flex gap-2">
-        <div className="w-[24px] h-[24px] pt-1">
-          <Image
-            width={24}
-            height={24}
-            className="rounded-full"
-            alt="user profile"
-            src={member.user.image_url!}
-          />
+    <div className="flex justify-between items-center gap-2 w-full" key={member.user.id}>
+      {/* Identity is its own button (not the whole row) so the role and ⋮ controls don't also select the member */}
+      <button
+        type="button"
+        onClick={() => onSelect(member)}
+        aria-pressed={isSelected}
+        aria-label={`Show ${member.user.username}${isSharingLocation ? " on the map" : ""}`}
+        className={clsx(
+          "flex gap-2 min-w-0 flex-1 text-left rounded-lg -m-1 p-1 transition-colors hover:cursor-pointer",
+        )}
+      >
+        <div className="relative w-[24px] h-[24px] pt-1 shrink-0">
+          {member.user.image_url ? (
+            <Image
+              width={24}
+              height={24}
+              className="rounded-full"
+              alt=""
+              src={member.user.image_url}
+            />
+          ) : (
+            <div className="h-6 w-6 rounded-full bg-bg-tertiary flex items-center justify-center text-[10px] font-medium text-text-secondary">
+              {(member.user.first_name?.[0] ?? "") + (member.user.last_name?.[0] ?? "")}
+            </div>
+          )}
+          {/* Live-location dot */}
+          {isSharingLocation && (
+            <span aria-hidden="true" className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-bg-info border-2 border-bg-primary" />
+          )}
         </div>
 
-        <div className="flex flex-col">
-          <p className="text-text-primary text-md">{member.user.username}</p>
-          <p className="text-text-secondary text-xs">{member.user.first_name + ' ' + member.user.last_name}</p>
+        <div className="flex flex-col min-w-0">
+          <p className="text-text-primary text-md truncate">{member.user.username}</p>
+          <p className="text-text-secondary text-xs truncate">{member.user.first_name + ' ' + member.user.last_name}</p>
         </div>
-      </div>
+      </button>
 
 
       <div className="relative" ref={menuRef}>
@@ -635,15 +698,6 @@ function MemberCard({ eventId, member }: { eventId: number, member: ClientEventM
               exit={{ opacity: 0, scale: 0.95, y: 4 }}
               transition={{ duration: 0.12 }}
             >
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-sm font-medium text-text-secondary hover:bg-bg-secondary hover:cursor-pointer"
-              >
-                <UserCircle size={16} />
-                Info
-              </button>
               {/* Host-only, matching the backend's Member:delete rule; the host can't be removed */}
               {member.member_role !== "host" &&
                 <Can I='delete' a='Member'>
