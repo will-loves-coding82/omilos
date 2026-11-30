@@ -13,7 +13,13 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-var testDB database.Service
+type TestManagerConfig struct {
+	TestContainer   *postgres.PostgresContainer
+	TestDB          database.Service
+	SnapshotContext context.Context
+}
+
+var TestManager TestManagerConfig
 
 const (
 	dbName   = "test-db"
@@ -35,6 +41,9 @@ func mustStartPostgresContainer() (func(context.Context, ...testcontainers.Termi
 		postgres.WithDatabase(dbName),
 		postgres.WithUsername(dbUser),
 		postgres.WithPassword(dbPwd),
+		// Snapshot/Restore open their own sql.DB. Use the pgx driver the app
+		// already registers; the module defaults to lib/pq's "postgres".
+		postgres.WithSQLDriver("pgx"),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).
@@ -55,9 +64,39 @@ func mustStartPostgresContainer() (func(context.Context, ...testcontainers.Termi
 	}
 
 	db := database.NewCustom(dbUser, dbPwd, dbHost, dbPort.Port(), dbName)
-	testDB = db
+
+	snapshotContext := context.Background()
+	snapshotErr := dbContainer.Snapshot(snapshotContext)
+	if snapshotErr != nil {
+		return dbContainer.Terminate, snapshotErr
+	}
+
+	TestManager = TestManagerConfig{
+		TestContainer:   dbContainer,
+		TestDB:          db,
+		SnapshotContext: snapshotContext,
+	}
 
 	return dbContainer.Terminate, err
+}
+
+// restoreDBAfterTest registers a cleanup that resets the database to the
+// initial snapshot once the test (including its subtests) finishes.
+//
+// Restore drops and recreates the database, which makes Postgres terminate
+// every open connection (SQLSTATE 57P01). The sql.DB pool would otherwise
+// hand those dead idle connections to the next test, so we flush them.
+func restoreDBAfterTest(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := TestManager.TestContainer.Restore(TestManager.SnapshotContext); err != nil {
+			t.Fatalf("failed to restore db snapshot: %v", err)
+		}
+
+		conn := TestManager.TestDB.Conn()
+		conn.SetMaxIdleConns(0) // closes all idle (now dead) connections
+		conn.SetMaxIdleConns(2) // back to database/sql's default
+	})
 }
 
 func TestMain(m *testing.M) {

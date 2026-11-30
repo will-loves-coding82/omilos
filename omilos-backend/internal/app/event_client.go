@@ -9,8 +9,8 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
-	"github.com/lib/pq"
 )
 
 // it was requested under.
@@ -45,8 +45,9 @@ func ValidateFractionalIndex(k string) error {
 
 // IsUniqueViolation reports whether err is a 23505 on the named constraint.
 func IsUniqueViolation(err error, constraint string) bool {
-	var pqErr *pq.Error
-	return errors.As(err, &pqErr) && pqErr.Code == "23505" && pqErr.Constraint == constraint
+	// The DB is opened with the pgx driver, which reports *pgconn.PgError.
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
 }
 
 // lockEvent takes the per-event row lock until the transaction ends.
