@@ -7,7 +7,19 @@ phases:
       - aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
   build:
     commands:
-      - docker build -t "$REGISTRY/omilos-backend:$GITHUB_REF_NAME" ./omilos-backend
-      - docker push "$REGISTRY/omilos-backend:$GITHUB_REF_NAME"
+      - >-
+        docker build
+        --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+        --build-arg NEXT_PUBLIC_CLERK_SIGN_IN_URL
+        --build-arg NEXT_PUBLIC_CLERK_SIGN_UP_URL
+        --build-arg NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL
+        --build-arg NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL
+        --build-arg NEXT_PUBLIC_APPSYNC_EVENTS_ENDPOINT
+        --build-arg NEXT_PUBLIC_APPSYNC_AWS_REGION
+        --build-arg NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN
+        --build-arg AWS_S3_BUCKET_HOSTNAME
+        -t "$REGISTRY/omilos-frontend:$GITHUB_REF_NAME"
+        ./omilos-frontend
+      - docker push "$REGISTRY/omilos-frontend:$GITHUB_REF_NAME"
 
   

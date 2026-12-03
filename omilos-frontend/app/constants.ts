@@ -1,8 +1,8 @@
 export const BASE_URL = process.env.API_BASE_URL ?? "http://localhost:3001"
-export const USERS_ENDPOINT="/users"
-export const EVENTS_ENDPOINT="/events"
-export const EVENTS_STOPS_ENDPOINT=EVENTS_ENDPOINT+"/stops"
-export const PRESIGN_ENDPOINT="/presign"
+export const USERS_ENDPOINT = "/users"
+export const EVENTS_ENDPOINT = "/events"
+export const EVENTS_STOPS_ENDPOINT = EVENTS_ENDPOINT + "/stops"
+export const PRESIGN_ENDPOINT = "/presign"
 
 // 1. Define host/environment configurations
 export const API_ENVIRONMENTS = {
@@ -31,7 +31,7 @@ export const createApiRoutes = (baseUrl: string) => {
       activeStop: (eventId: number) => `${baseUrl}/events/${eventId}/stops/active`,
 
       stops: {
-        list:   (eventId: number) => `${baseUrl}/events/${eventId}/stops`,
+        list: (eventId: number) => `${baseUrl}/events/${eventId}/stops`,
         create: (eventId: number) => `${baseUrl}/events/${eventId}/stops`,
         reorder: (eventId: number, stopId: number) => `${baseUrl}/events/${eventId}/stops/${stopId}/reorder`,
         updateStop: (eventId: number) => `${baseUrl}/events/${eventId}/stops`,
@@ -56,7 +56,7 @@ export const createApiRoutes = (baseUrl: string) => {
 };
 
 // 3. Initialize the routes with your desired host configuration
-const currentHost = process.env.NEXT_PUBLIC_API_URL || API_ENVIRONMENTS.development;
+const currentHost = process.env.API_BASE_URL || API_ENVIRONMENTS.development;
 
 export const API_ROUTES = createApiRoutes(currentHost);
 
