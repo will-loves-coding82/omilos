@@ -9,6 +9,7 @@ on:
 # Limit the workflow permissions
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   release:
@@ -26,3 +27,19 @@ jobs:
 
       - name: Show release info
         run: echo "Releasting $GITHUB_REF_NAME from $GITHUB_SHA"
+
+      - name: Print OIDC subject
+        run: |
+          curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" |
+            jq -r '.value | split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson | .sub'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
