@@ -1,0 +1,28 @@
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+# Limit the workflow permissions
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag is on release
+        run: |
+          git fetch origin release
+          git merge-base --is-ancestor "$GITHUB_SHA" "origin/release"
+
+
+      - name: Show release info
+        run: echo "Releasting $GITHUB_REF_NAME from $GITHUB_SHA"
