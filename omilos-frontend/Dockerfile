@@ -1,18 +1,27 @@
 # Install dependencies in their own layer so they're cached separately from source changes
-FROM node:22-alpine AS deps
+FROM public.ecr.aws/docker/library/node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
 # Build the app using the cached node_modules from the deps stage
-FROM node:22-alpine AS builder
+FROM public.ecr.aws/docker/library/node:22-alpine AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+ARG NEXT_PUBLIC_CLERK_SIGN_IN_URL
+ARG NEXT_PUBLIC_CLERK_SIGN_UP_URL
+ARG NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL
+ARG NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL
+ARG NEXT_PUBLIC_APPSYNC_EVENTS_ENDPOINT
+ARG NEXT_PUBLIC_APPSYNC_AWS_REGION
+ARG NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN
+ARG AWS_S3_BUCKET_HOSTNAME
 RUN npm run build
 
 # Final runtime image: only the standalone server output, no build toolchain or source
-FROM node:22-alpine AS runner
+FROM public.ecr.aws/docker/library/node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
