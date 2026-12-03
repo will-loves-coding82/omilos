@@ -6,13 +6,15 @@ on:
     tags:
       - "v*.*.*"
 
-# Limit the workflow permissions
-permissions:
-  contents: read
-  id-token: write
-
 jobs:
+  test:
+    uses: ./.github/workflows/go.yml
+
   release:
+    needs: test
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
