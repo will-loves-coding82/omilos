@@ -178,8 +178,8 @@ function InviteReceivedCard({invite, onAccept, onDecline}: InviteReceivedCardPro
         <p className="text-text-secondary text-sm">{formatElapsedTime(invite.event_member.created_at)}</p>
       </div>
       <span>
-        <button onClick={async()=>{onDecline(invite)}} className="hover:cursor-pointer py-1 px-3 rounded-md text-red-400">Decline</button>
-        <button onClick={async()=>{onAccept(invite)}} className="hover:cursor-pointer bg-button-primary text-text-inverse py-1 px-3 rounded-md">Accept</button>
+        <button onClick={async()=>{onDecline(invite)}} className="hover:cursor-pointer py-2 px-4 text-sm rounded-md text-red-400">Decline</button>
+        <button onClick={async()=>{onAccept(invite)}} className="hover:cursor-pointer bg-button-primary text-text-inverse py-2 px-4 text-sm rounded-md">Accept</button>
       </span>
     </div>
   )
@@ -220,8 +220,8 @@ function ResendInviteModal({invite, isOpen, onResend, onClose}: ResendInviteModa
                 </section>
 
                 <section className="flex flex-col gap-2">
-                  <button onClick={onResend} className="h-[40px] hover:cursor-pointer bg-bg-secondary text-text-primary w-full px-2 py-1 rounded-md font-medium">Yes</button>
-                  <button onClick={onClose} className="h-[40px] hover:cursor-pointer text-text-danger w-full px-2 py-1 rounded-md font-medium">Cancel</button>
+                  <button onClick={onResend} className="h-9 text-sm hover:cursor-pointer bg-bg-secondary text-text-primary w-full px-2 py-1 rounded-md font-medium">Yes</button>
+                  <button onClick={onClose} className="h-9 text-sm hover:cursor-pointer text-text-danger w-full px-2 py-1 rounded-md font-medium">Cancel</button>
                 </section>
               </div>
             </div>

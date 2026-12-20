@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { DragDropProvider } from '@dnd-kit/react';
 import { useSortable } from '@dnd-kit/react/sortable';
 import { move } from '@dnd-kit/helpers';
@@ -21,6 +21,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { membersKey, stopsKey } from "@/app/providers/query-keys";
 import { MoveStopVars } from "../details/event-details-client";
 import { InviteMembersModal } from "./invite-members-modal";
+import { useIsDesktop } from "@/app/hooks/use-is-desktop";
 import type { MemberLocations } from "../details/member-location-markers";
 
 const PANEL_WIDTH_DESKTOP = "374px";
@@ -40,40 +41,6 @@ const DRAG_THRESHOLD_PX = 6;
 function sheetHeightFor(snap: SheetSnap) {
   if (snap === "collapsed") return "var(--sheet-peek)";
   return `${(snap === "full" ? SHEET_FULL : SHEET_HALF) * 100}%`;
-}
-
-// Same breakpoint as Tailwind's `md:` prefix, so JS and CSS agree on what "desktop" means
-const DESKTOP_QUERY = "(min-width: 768px)";
-
-// Subscribe function for useSyncExternalStore. React passes in `onChange` and calls this
-// once on mount; we tell the browser to call `onChange` whenever the query's result flips
-// (crossing 768px), not on every resize. The returned function is the cleanup React runs
-// on unmount, so the listener doesn't outlive the component.
-function subscribeToDesktop(onChange: () => void) {
-  const mediaQuery = window.matchMedia(DESKTOP_QUERY);
-  mediaQuery.addEventListener("change", onChange);
-  return () => mediaQuery.removeEventListener("change", onChange);
-}
-
-/**
- * Returns true when the viewport is at least 768px wide, and re-renders the component
- * when that changes. useSyncExternalStore is React's hook for reading values that live
- * outside React (here, the browser's media query); it avoids the stale or torn values a
- * useState + useEffect version can show during concurrent rendering.
- */
-function useIsDesktop() {
-  return useSyncExternalStore(
-    // 1. How to listen for changes (see subscribeToDesktop above)
-    subscribeToDesktop,
-    // 2. Client snapshot: the current value. React calls it on every render and after each
-    //    change event, and re-renders only if the result differs. It returns a primitive
-    //    boolean; a new object each call would look "changed" every time and loop forever.
-    () => window.matchMedia(DESKTOP_QUERY).matches,
-    // 3. Server snapshot: used during SSR and for the first client render
-    //    during hydration, so the client matches the server HTML. False = mobile-first;
-    //    on desktop the value flips to true right after hydration.
-    () => false,
-  );
 }
 
 type RoleFilter = "all" | "editor" | "viewer";
@@ -387,7 +354,7 @@ export default function EventManagementSidePanelClient({ eventId, members, event
                   <button
                     onClick={() => setIsInviteModalOpen(true)}
                     aria-label="Invite members"
-                    className="flex items-center gap-1 p-2 rounded-lg bg-bg-secondary hover:cursor-pointer"
+                    className="flex items-center gap-1 p-2 rounded-md bg-bg-secondary hover:cursor-pointer"
                   >
                     <UserRoundPlus size={20} />
                   </button>
@@ -396,7 +363,7 @@ export default function EventManagementSidePanelClient({ eventId, members, event
                     <ListboxButton
                       aria-label="Filter participants by role"
                       className={clsx(
-                        "relative flex items-center gap-1 p-2 rounded-lg hover:cursor-pointer hover:bg-bg-tertiary",
+                        "relative flex items-center gap-1 p-2 rounded-md hover:cursor-pointer hover:bg-bg-tertiary",
                         "focus:not-data-focus:outline-none data-focus:outline-2 data-focus:-outline-offset-2 data-focus:outline-white/25",
                         roleFilter === "all" ? "bg-bg-secondary" : "bg-bg-tertiary"
                       )}
@@ -480,7 +447,7 @@ export default function EventManagementSidePanelClient({ eventId, members, event
         aria-label="Expand panel"
         tabIndex={isOpen ? -1 : 0}
         className={clsx(
-          "hidden md:flex absolute top-4 left-4 z-10 h-10 w-10 items-center justify-center rounded-lg",
+          "hidden md:flex absolute top-4 left-4 z-10 h-10 w-10 items-center justify-center rounded-md",
           "bg-bg-primary border-1 border-border-primary shadow-md text-text-secondary hover:bg-bg-tertiary hover:cursor-pointer",
           "transition-opacity duration-300",
           isOpen ? "opacity-0 pointer-events-none" : "opacity-100",
@@ -629,7 +596,7 @@ function MemberCard({ eventId, member, isSharingLocation, isSelected, onSelect }
       <div className="relative" ref={menuRef}>
         <span className="flex gap-2">
           {member.member_role === "host" &&
-            <div className="w-fit h-fit flex justify-center items-center bg-bg-info px-3 py-1 rounded-lg text-md text-white">
+            <div className="w-fit h-fit flex justify-center items-center bg-bg-info px-3 py-1 rounded-md text-md text-white">
               Host
             </div>
           }
@@ -640,7 +607,7 @@ function MemberCard({ eventId, member, isSharingLocation, isSelected, onSelect }
               <ListboxButton
                 disabled={ability.cannot('update', 'Member')}
                 className={clsx(
-                  'flex items-center gap-3 rounded-lg bg-bg-secondary py-1 px-4 justify-between text-md text-text-primary',
+                  'flex items-center gap-3 rounded-md bg-bg-secondary py-1 px-4 justify-between text-md text-text-primary',
                   'focus:not-data-focus:outline-none data-focus:outline-2 data-focus:-outline-offset-2 data-focus:outline-white/25',
                   `${ability.can('update', 'Member') && "hover:cursor-pointer hover:bg-bg-tertiary"}`
                 )}
@@ -683,7 +650,7 @@ function MemberCard({ eventId, member, isSharingLocation, isSelected, onSelect }
               e.stopPropagation();
               setIsMenuOpen(prev => !prev);
             }}
-            className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-fit h-fit p-2 rounded-lg"
+            className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-fit h-fit p-2 rounded-md"
           >
             <EllipsisVertical size={18} />
           </button>
@@ -763,11 +730,11 @@ function MemberCard({ eventId, member, isSharingLocation, isSelected, onSelect }
               {removeError && <p role="alert" className="text-text-danger text-sm">{removeError}</p>}
 
               <div className="flex gap-4">
-                <button onClick={closeRemoveConfirm} disabled={isRemoving} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-full py-2 px-4 rounded-lg disabled:opacity-50">Cancel</button>
+                <button onClick={closeRemoveConfirm} disabled={isRemoving} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md disabled:opacity-50">Cancel</button>
                 <button
                   onClick={onRemoveMember}
                   disabled={isRemoving}
-                  className="bg-bg-danger text-white hover:opacity-90 hover:cursor-pointer w-full py-2 px-4 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="bg-bg-danger text-white hover:opacity-90 hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isRemoving ? "Removing…" : "Remove"}
                 </button>

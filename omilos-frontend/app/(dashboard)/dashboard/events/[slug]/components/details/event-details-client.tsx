@@ -9,7 +9,7 @@ import { MemberRole, ReorderStopResult, StopMemberStatus, StopStatus } from '@/a
 import { Coordinates, ClientEventStop, ClientEvent, searchResultToClientEventStop, ClientStopMemberStatus, toClientEvent, toClientEventMember, toClientEventStop, ClientEventMember } from '@/app/types/client-types';
 
 import { usePageActions } from '../../../../components/context/header-actions-context';
-import { addEventStop, deleteEventStop, getEventDetails, getEventMembers, getEventStops, reorderEventStop, setActiveEventStop, updateStopMemberStatus } from '@/app/actions/event-actions';
+import { addEventStop, deleteEvent, deleteEventStop, getEventDetails, getEventMembers, getEventStops, reorderEventStop, setActiveEventStop, updateStopMemberStatus } from '@/app/actions/event-actions';
 import { generateKeyBetween } from "jittered-fractional-indexing";
 
 import EventStopSidePanel from '../side-panels/stop-details-side-panel-client';
@@ -24,6 +24,8 @@ import type { Point } from 'geojson';
 import { useEventChannel } from '../../hooks/use-event-channel';
 import MemberLocationMarkers, { useMemberLocations } from './member-location-markers';
 import MemberDetailsSidePanel from '../side-panels/member-details-side-panel-client';
+import { EventDeletedModal, returnToDashboard } from './event-deleted-modal';
+import { DeleteEventModal } from '../../../components/delete-event-modal';
 
 import { UserButton, useUser } from '@clerk/nextjs';
 import { Check, ChevronDown, CircleCheck, Info, MapPin, MapPinOff, Maximize2, RefreshCw, Minimize2, PanelRightClose, PanelRightOpen, TriangleAlert, X } from 'lucide-react';
@@ -80,6 +82,9 @@ const buildingExtrusionLayer: FillExtrusionLayerSpecification = {
 };
 
 export default function EventDetailsClient({ slug }: { slug: string }) {
+  // Set when the host deletes the event while we have it open
+  const [isEventDeleted, setIsEventDeleted] = useState(false);
+
   const { data: event, isPending, isError } = useQuery({
     queryKey: eventKey(slug),
     queryFn: async (): Promise<ClientEvent> => {
@@ -89,15 +94,24 @@ export default function EventDetailsClient({ slug }: { slug: string }) {
       }
       return toClientEvent(res.data.event);
     },
+    // Once the event is gone a refetch (e.g. on window focus) can only fail
+    enabled: !isEventDeleted,
   });
 
   if (isPending) return <p>loading...</p>;   // only hit if hydration missed
-  if (isError || !event) return <p>Event not found</p>;
+  // A refetch already in flight when the event was deleted may still fail. Keep the page up
+  // in that case, so the modal explains what happened.
+  if (!event || (isError && !isEventDeleted)) return <p>Event not found</p>;
 
-  return <EventDetails event={event} slug={slug} />;
+  return (
+    <>
+      <EventDetails event={event} slug={slug} onEventDeleted={() => setIsEventDeleted(true)} />
+      <EventDeletedModal eventTitle={event.title} isOpen={isEventDeleted} />
+    </>
+  );
 }
 
-function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
+function EventDetails({ event, slug, onEventDeleted }: { event: ClientEvent, slug: string, onEventDeleted: () => void }) {
 
   const mapRef = useRef<MapRef>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -115,6 +129,8 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
   const [isEventStopPanelOpen, setIsEventStopPanelOpen] = useState(false);
   const [isEventDetailsPanelOpen, setIsEventDetailsPanelOpen] = useState(false);
   const [isDeleteStopModalOpen, setIsDeleteStopModalOpen] = useState(false);
+  const [isDeleteEventModalOpen, setIsDeleteEventModalOpen] = useState(false);
+  const isDeletingEventRef = useRef(false); // true once this tab starts deleting the event
 
   const { user: clerkUser } = useUser();
 
@@ -181,7 +197,27 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
     onRoleChanged: (msg) => {
       if (myUserId !== undefined && msg.userId === myUserId) setRoleChangedTo(msg.newRole);
     },
+    onEventDeleted: () => {
+      // Our own echo: this tab is already returning to the dashboard
+      if (isDeletingEventRef.current) return;
+      setIsSharingLocation(false);
+      setIsDeleteEventModalOpen(false);
+      onEventDeleted();
+    },
   });
+
+  async function onConfirmDeleteEvent() {
+    isDeletingEventRef.current = true;
+    try {
+      const res = await deleteEvent(eventId);
+      if (!res.success) throw new Error(res.message ?? "Failed to delete event");
+    } catch (err) {
+      isDeletingEventRef.current = false;
+      throw err;
+    }
+    returnToDashboard();
+  }
+
   const activeStopId = event.active_stop_id ?? null;
 
   const setActiveStopMtn = useMutation({
@@ -445,14 +481,14 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
         onClick={() => setIsSharingLocation(prev => !prev)}
         aria-pressed={isSharingLocation}
         className={clsx(
-          'flex items-center gap-1.5 hover:cursor-pointer text-sm rounded-lg px-3 py-1 transition-colors',
+          'flex items-center gap-1.5 hover:cursor-pointer text-sm rounded-md px-3 py-1 transition-colors',
           isSharingLocation ? 'bg-bg-active text-text-active' : 'bg-button-secondary hover:bg-button-tertiary text-text-secondary'
         )}
       >
         {isSharingLocation ? <MapPin size={14} /> : <MapPinOff size={14} />}
         {isSharingLocation ? 'Sharing location' : 'Share location'}
       </button>
-      <button onClick={() => { setIsEventDetailsPanelOpen(true); setIsMemberPanelOpen(false); }} className='bg-button-primary hover:cursor-pointer border-1 border-border-transparent text-white text-sm rounded-lg px-4 py-1'>Info</button>
+      <button onClick={() => { setIsEventDetailsPanelOpen(true); setIsMemberPanelOpen(false); }} className='bg-button-primary hover:cursor-pointer border-1 border-border-transparent text-white text-sm rounded-md px-4 py-1'>Info</button>
     </span>
   )
 
@@ -502,10 +538,10 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
                 </div>
 
                 <div className="flex gap-4">
-                  <button onClick={() => setRoleChangedTo(null)} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-full py-2 px-4 rounded-lg">Later</button>
+                  <button onClick={() => setRoleChangedTo(null)} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md">Later</button>
                   <button
                     onClick={() => window.location.reload()}
-                    className="flex items-center justify-center gap-2 bg-button-primary text-white hover:cursor-pointer w-full py-2 px-4 rounded-lg"
+                    className="flex items-center justify-center gap-2 bg-button-primary text-white hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md"
                   >
                     <RefreshCw size={16} />
                     Refresh
@@ -552,11 +588,11 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
                 </div>
 
                 <div className="flex gap-4">
-                  <button onClick={() => setIsDeleteStopModalOpen(false)} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-full py-2 px-4 rounded-lg">Cancel</button>
+                  <button onClick={() => setIsDeleteStopModalOpen(false)} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md">Cancel</button>
                   <button
                     onClick={onConfirmDeleteStop}
                     disabled={deleteEventStopMtn.isPending}
-                    className="bg-bg-danger text-white hover:cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed w-full py-2 px-4 rounded-lg"
+                    className="bg-bg-danger text-white hover:cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed w-full py-2 text-sm px-4 rounded-md"
                   >
                     {deleteEventStopMtn.isPending ? "Deleting..." : "Delete"}
                   </button>
@@ -567,6 +603,12 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
         }
       </AnimatePresence>
 
+
+      <DeleteEventModal
+        event={isDeleteEventModalOpen ? event : null}
+        onClose={() => setIsDeleteEventModalOpen(false)}
+        onConfirm={onConfirmDeleteEvent}
+      />
 
       {/* Left panel that manages all the stops and participants */}
       <EventManagementSidePanel
@@ -594,7 +636,7 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
       )}
 
       {/* Dismissable right panel that shows the event details */}
-      <EventDetailsSidePanel event={event} members={eventMembers} isOpen={isEventDetailsPanelOpen} onDismiss={onDismissEventDetailsPanel} />
+      <EventDetailsSidePanel event={event} members={eventMembers} isOpen={isEventDetailsPanelOpen} onDismiss={onDismissEventDetailsPanel} onDeleteEvent={() => setIsDeleteEventModalOpen(true)} />
 
       {/* Dismissable right panel that shows a selected event details */}
       {selectedEventStop && (() => {
@@ -693,7 +735,7 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
                       <h3 className='text-xl font-semibold text-text-primary'>{selectedStop?.name}</h3>
                       <p className='text-lg text-text-secondary'>{selectedStop?.address}</p>
                     </header>
-                    <button onClick={onAddEventStop} className='mt-full bg-button-primary text-white p-2 text-lg rounded-md hover:cursor-pointer'>
+                    <button onClick={onAddEventStop} className='mt-full bg-button-primary text-white px-4 py-2 text-sm rounded-md hover:cursor-pointer'>
                       {addEventStopMtn.isPending ? "Adding..." : "Add Stop"}
                     </button>
                   </div>
@@ -756,7 +798,7 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
                           >
                             <ListboxButton
                               className={clsx(
-                                'relative flex items-center justify-between gap-2 bg-bg-secondary w-36 py-2 pl-4 pr-9 rounded-lg text-text-primary text-md',
+                                'relative flex items-center justify-between gap-2 bg-bg-secondary w-36 py-2 pl-4 pr-9 rounded-md text-text-primary text-sm',
                                 'focus:not-data-focus:outline-none data-focus:outline-2 data-focus:-outline-offset-2 data-focus:outline-white/25'
                               )}
                             >
@@ -772,7 +814,7 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
                               anchor="bottom"
                               transition
                               className={clsx(
-                                'w-(--button-width) rounded-lg bg-bg-secondary border-1 border-border-primary [--anchor-gap:--spacing(1)] focus:outline-none',
+                                'w-(--button-width) text-sm rounded-lg bg-bg-secondary border-1 border-border-primary [--anchor-gap:--spacing(1)] focus:outline-none',
                                 'transition duration-100 ease-in data-leave:data-closed:opacity-0'
                               )}
                             >
@@ -797,7 +839,7 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
 
                           <button
                             onClick={() => { setSelectedEventStop(s); setIsEventStopPanelOpen(prev => !prev); setIsMemberPanelOpen(false); }}
-                            className='self-start hover:cursor-pointer bg-button-secondary hover:bg-button-tertiary rounded-lg p-2.5 transition-colors'
+                            className='self-start hover:cursor-pointer bg-button-secondary hover:bg-button-tertiary rounded-md p-2.5 transition-colors'
                             aria-label='View stop details'
                           >
                             {

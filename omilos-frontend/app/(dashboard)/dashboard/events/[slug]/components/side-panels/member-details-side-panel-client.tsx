@@ -117,7 +117,7 @@ export default function MemberDetailsSidePanel({ member, location, isOpen, onDis
             {location && (
               <button
                 onClick={onLocate}
-                className="shrink-0 text-sm rounded-lg px-3 py-1 bg-bg-tertiary hover:opacity-80 hover:cursor-pointer"
+                className="shrink-0 text-sm rounded-md px-3 py-1 bg-bg-tertiary hover:opacity-80 hover:cursor-pointer"
               >
                 Locate
               </button>

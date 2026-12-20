@@ -5,6 +5,7 @@ import Link from "next/link";
 import "../globals.css";
 import { UserButton, useUser } from '@clerk/nextjs'
 import Skeleton from "./skeleton";
+import { Logo } from "./logo";
 
 
 const NAV_HEIGHT = 64;
@@ -42,7 +43,7 @@ export default function NavbarClient() {
     >
       <div className="flex justify-between items-center w-full h-full max-w-6xl mx-auto">
         <section id="logo">
-          <Link href="/" className="font-medium text-xl">Omilos</Link>
+          <Link href="/" className="flex items-center gap-3 font-medium text-xl"><Logo size={22} />Omilos</Link>
         </section>
         <section id="links"></section>
         <AuthGroup/>

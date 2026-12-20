@@ -1,12 +1,14 @@
 "use client";
 
 
-import { Calendar, User, PanelLeft, Bell, X } from "lucide-react";
+import { Calendar, User, PanelLeftClose, PanelLeftOpen, Bell, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import clsx from "clsx";
 import { ClientInvite } from "@/app/types/client-types";
+import { Logo } from "@/app/components/logo";
 import { SidebarProvider } from "./context/sidebar-context";
 
 export type SidebarClientProps = {
@@ -39,24 +41,41 @@ export default function SidebarClient({pendingInviteCount, children} : SidebarCl
 
   return (
     <SidebarProvider openMobileMenu={() => setIsMobileOpen(true)}>
-      <nav className={`hidden md:flex flex-col h-full relative z-20 ${isOpen ? "min-w-[224px]": "min-w-[80px]"} bg-bg-secondary border-r border-border-primary transition-all duration-300`}>
-        <section className={`h-[64px] flex items-center p-4 ${isOpen ? "justify-between" : "justify-center"}`}>
-            {isOpen ? <Link href="/" className="flex items-center gap-3 font-medium text-text-primary"><p className="text-3xl">O</p><p className="text-md">Omilos</p></Link> : null}
+      {/* Only the width animates. The logo and labels stay mounted and fade, so they never change the layout mid-transition */}
+      <nav className={clsx(
+        "hidden md:flex flex-col h-full relative z-20 shrink-0 bg-bg-secondary border-r border-border-primary transition-[width] duration-300 ease-in-out motion-reduce:transition-none",
+        isOpen ? "w-[224px]" : "w-[80px]"
+      )}>
+        <section className={clsx(
+          "h-[var(--header-height)] shrink-0 flex items-center pl-4 transition-[padding] duration-300 ease-in-out motion-reduce:transition-none",
+          isOpen ? "pr-4" : "pr-6"
+        )}>
+            <Link
+              href="/"
+              className={clsx(
+                "flex flex-1 min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap font-medium text-text-primary transition-[opacity,visibility] duration-200 motion-reduce:transition-none",
+                !isOpen && "invisible opacity-0"
+              )}
+            >
+              <Logo size={20} className="shrink-0" /><p className="text-md">Omilos</p>
+            </Link>
             <button
-              className="text-text-primary hover:cursor-pointer"
+              className="shrink-0 p-1.5 rounded-md text-text-secondary hover:bg-bg-tertiary hover:cursor-pointer"
               onClick={(e) => {
                 e.preventDefault()
                 setIsOpen(!isOpen)
               }}
+              aria-label={isOpen ? "Collapse navigation" : "Expand navigation"}
+              aria-expanded={isOpen}
               >
-              <PanelLeft size={20} className="text-text-primary"/>
+              {isOpen ? <PanelLeftClose size={20} strokeWidth={2} /> : <PanelLeftOpen size={20} strokeWidth={2} />}
             </button>
           </section>
 
-          <section className="flex flex-col m-4 gap-2">
-            <SidebarLink pathname={pathname} title={"Events"} isOpen={isOpen} icon={<Calendar size={20}/>} />
-            <SidebarLink badgeCount={pendingInviteCount} pathname={pathname} title={"Invitations"} isOpen={isOpen} icon={<Bell size={20}/>} />
-            <SidebarLink pathname={pathname} title={"Profile"} isOpen={isOpen} icon={<User size={20}/>} />
+          <section className="flex flex-col m-4 gap-1">
+            <SidebarLink pathname={pathname} title={"Events"} isOpen={isOpen} icon={<Calendar size={18}/>} />
+            <SidebarLink badgeCount={pendingInviteCount} pathname={pathname} title={"Invitations"} isOpen={isOpen} icon={<Bell size={18}/>} />
+            <SidebarLink pathname={pathname} title={"Profile"} isOpen={isOpen} icon={<User size={18}/>} />
           </section>
       </nav>
 
@@ -77,21 +96,21 @@ export default function SidebarClient({pendingInviteCount, children} : SidebarCl
               exit={{ x: "-100%" }}
               transition={{ type: "tween", duration: 0.25 }}
             >
-              <section className="h-[64px] flex items-center justify-between p-4">
-                <Link href="/" className="flex items-center gap-3 font-medium text-text-primary"><p className="text-3xl">O</p><p className="text-md">Omilos</p></Link>
+              <section className="h-[var(--header-height)] shrink-0 flex items-center justify-between p-4">
+                <Link href="/" className="flex items-center gap-3 font-medium text-text-primary"><Logo size={20} className="shrink-0" /><p className="text-md">Omilos</p></Link>
                 <button
-                  className="text-text-primary hover:cursor-pointer"
+                  className="p-1.5 rounded-md text-text-secondary hover:bg-bg-tertiary hover:cursor-pointer"
                   onClick={() => setIsMobileOpen(false)}
                   aria-label="Close navigation"
                 >
-                  <X size={20} className="text-text-secondary"/>
+                  <X size={20} />
                 </button>
               </section>
 
-              <section className="flex flex-col m-4 gap-2">
-                <SidebarLink pathname={pathname} title={"Events"} isOpen={true} icon={<Calendar size={20}/>} onNavigate={() => setIsMobileOpen(false)} />
-                <SidebarLink badgeCount={pendingInviteCount} pathname={pathname} title={"Invitations"} isOpen={true} icon={<Bell size={20}/>} onNavigate={() => setIsMobileOpen(false)} />
-                <SidebarLink pathname={pathname} title={"Profile"} isOpen={true} icon={<User size={20}/>} onNavigate={() => setIsMobileOpen(false)} />
+              <section className="flex flex-col m-4 gap-1">
+                <SidebarLink pathname={pathname} title={"Events"} isOpen={true} icon={<Calendar size={18}/>} onNavigate={() => setIsMobileOpen(false)} />
+                <SidebarLink badgeCount={pendingInviteCount} pathname={pathname} title={"Invitations"} isOpen={true} icon={<Bell size={18}/>} onNavigate={() => setIsMobileOpen(false)} />
+                <SidebarLink pathname={pathname} title={"Profile"} isOpen={true} icon={<User size={18}/>} onNavigate={() => setIsMobileOpen(false)} />
               </section>
             </motion.nav>
           </>
@@ -119,14 +138,22 @@ function SidebarLink({pathname, title, isOpen, icon, badgeCount, onNavigate}: Si
     <Link
       href={`/dashboard/${title.toLocaleLowerCase()}`}
       onClick={onNavigate}
-      className={`h-[45px] flex items-center ${isActive ? "bg-bg-active" : "bg-transparent"} transition-all duration-200 hover:cursor-pointer px-3 py-2 rounded-md w-full text-text-primary`}
+      className={clsx(
+        "flex h-9 w-full items-center rounded-md px-3.5 text-sm font-medium transition-colors duration-200 hover:cursor-pointer hover:bg-bg-tertiary",
+        isActive ? "bg-bg-tertiary text-text-primary" : "text-text-secondary"
+      )}
     >
-      <div className={`flex items-center w-full gap-2 ${isActive ? "text-text-active font-medium" : "text-text-secondary"}`}>
+      <div className="flex w-full items-center gap-2">
         <span className="shrink-0">
           <SidebarBadge count={badgeCount} isActive={isActive} />
           {icon}
         </span>
-        {isOpen ? <span>{title}</span> : null}
+        <span className={clsx(
+          "min-w-0 overflow-hidden whitespace-nowrap transition-opacity duration-200 motion-reduce:transition-none",
+          !isOpen && "opacity-0"
+        )}>
+          {title}
+        </span>
       </div>
     </Link>
   )
@@ -141,7 +168,7 @@ function SidebarBadge({count, isActive}: SidebarBadgeProps) {
   if (!count || count <= 0) return null;
 
   return (
-    <p className={`h-[18px] w-[18px] absolute border-box translate-x-[9px] translate-y-[-10px] flex justify-center items-center border-2 ${isActive ? "border-bg-active" : "border-badge-border"} bg-badge-bg rounded-full text-[10px] text-badge-text`}>
+    <p className={`h-[18px] w-[18px] absolute border-box translate-x-[8px] translate-y-[-9px] flex justify-center items-center border-2 ${isActive ? "border-bg-tertiary" : "border-badge-border"} bg-badge-bg rounded-full text-[10px] text-badge-text`}>
       {count}
     </p>
   )

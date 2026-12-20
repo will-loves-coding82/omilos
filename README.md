@@ -78,3 +78,50 @@ Tygo is configured to write the resulting TypeScript file to the `omilos-fronten
 
 The Next.js frontend project defines a special `api/webhooks/` route handler that listens for events pushed from Clerk. For example, when a user signs up for the first time, an HTTP request containing the event payload (user info) is extracted and sent to a Golang API endpoint. An internal shared secret key is used in this last network hop along with HMAC signatures to verify that the request hasn't been tampered with while it was traveling. Once the API endpoint verifies the request is valid, the application proceeds with inserting the new user in the database. Should any errors outside of the 2xx range occur, Clerk will attempt to invoke the webhook endpoint with exponential backoff retries.
 
+## Continuous Integration and Delivery
+Omilos is set up with automated triggers to build and upload Docker images to AWS Elastic Container Registry via Github Actions and CodeBuild. Every workflow begins as a `yml` template defined in `.github/workflows`. For this project, we define two core workflows: Go and Release
+
+1. Go: Performs integration tests to validate the correctness of backend code.
+
+2. Release: Initializes the builds and upload process to AWS ECR through a predefined AWS CodeBuild action. Several checks are added to ensure the workflow is triggered whenever new tags are pushed on the release branch. 
+
+
+### How CodeBuild Operates
+
+Pushing a tag that matches `v*.*.*` starts the `Release` workflow ([release.yml](.github/workflows/release.yml)). The `release` job runs only after the Go tests pass. It then builds and publishes the images in three stages:
+
+1. GitHub signs in to AWS. The `Configure AWS credentials` step exchanges a GitHub-issued OIDC token for temporary credentials for the `omilos-github-release` IAM role, set in the `AWS_ROLE_ARN` repository variable:
+
+    ```yml
+    role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+    ```
+
+    The role's trust policy only accepts tokens from `v*` tags in this repository, so no long-lived AWS keys are stored in GitHub.
+
+2. GitHub starts the build. The `Build and push images` step starts the `omilos-images` CodeBuild project and streams its logs into the workflow run. The role's permissions only allow starting and monitoring that one project.
+
+3. CodeBuild builds and pushes the images. CodeBuild starts a fresh VM, clones the repo at the tagged commit, and runs [buildspec.yml](buildspec.yml). It uses its own service role, which can push to ECR. Each image is tagged with the Git tag, for example `omilos-backend:v0.0.9` and `omilos-frontend:v0.0.9`.
+
+Important Considerations:
+- **Tags are immutable in ECR.** A version can't be pushed twice, so a failed release that already pushed one image needs a new version number.
+- **Frontend build values live in CodeBuild.** The `NEXT_PUBLIC_*` values and `AWS_S3_BUCKET_HOSTNAME` are environment variables on the `omilos-images` project. Next.js bakes them into the image at build time, so changing one requires a new release.
+- **Start builds from GitHub only.** A build started from the CodeBuild console doesn't receive `GITHUB_REF_NAME` and fails.
+
+### How To Create a New Release
+1. Assuming you've already created an open PR into `main`, push your latest commits and await for approval.
+2. Once merged into main, apply your local main changes into the remote `release` branch:
+    ```
+    git switch main
+    git pull
+    git push origin main:release
+    git tag v0.1.0
+    git push origin v0.1.0
+    ```
+3. Now that you're on the release branch, create a new tag and push it to the repository
+    ```
+    git tag v0.0.9
+    git push origin v0.0.9
+    ```
+4. Pushing the tag will trigger both the `Go` and `Release` workflows in sequential order. Monitor their status in the Github console and make necessary corrections/adjustments should issues arise.
+5. Verify that the images were uploaded by navigating to the `IAM Management Console > ECR > Repositories`. Then click on either `omilos-frontend` or `omilos-backend` to check that the images were built with the correct version tag
+
