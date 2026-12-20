@@ -9,7 +9,7 @@ import { MemberRole, ReorderStopResult, StopMemberStatus, StopStatus } from '@/a
 import { Coordinates, ClientEventStop, ClientEvent, searchResultToClientEventStop, ClientStopMemberStatus, toClientEvent, toClientEventMember, toClientEventStop, ClientEventMember } from '@/app/types/client-types';
 
 import { usePageActions } from '../../../../components/context/header-actions-context';
-import { addEventStop, deleteEventStop, getEventDetails, getEventMembers, getEventStops, reorderEventStop, setActiveEventStop, updateStopMemberStatus } from '@/app/actions/event-actions';
+import { addEventStop, deleteEvent, deleteEventStop, getEventDetails, getEventMembers, getEventStops, reorderEventStop, setActiveEventStop, updateStopMemberStatus } from '@/app/actions/event-actions';
 import { generateKeyBetween } from "jittered-fractional-indexing";
 
 import EventStopSidePanel from '../side-panels/stop-details-side-panel-client';
@@ -24,6 +24,8 @@ import type { Point } from 'geojson';
 import { useEventChannel } from '../../hooks/use-event-channel';
 import MemberLocationMarkers, { useMemberLocations } from './member-location-markers';
 import MemberDetailsSidePanel from '../side-panels/member-details-side-panel-client';
+import { EventDeletedModal, returnToDashboard } from './event-deleted-modal';
+import { DeleteEventModal } from '../../../components/delete-event-modal';
 
 import { UserButton, useUser } from '@clerk/nextjs';
 import { Check, ChevronDown, CircleCheck, Info, MapPin, MapPinOff, Maximize2, RefreshCw, Minimize2, PanelRightClose, PanelRightOpen, TriangleAlert, X } from 'lucide-react';
@@ -80,6 +82,9 @@ const buildingExtrusionLayer: FillExtrusionLayerSpecification = {
 };
 
 export default function EventDetailsClient({ slug }: { slug: string }) {
+  // Set when the host deletes the event while we have it open
+  const [isEventDeleted, setIsEventDeleted] = useState(false);
+
   const { data: event, isPending, isError } = useQuery({
     queryKey: eventKey(slug),
     queryFn: async (): Promise<ClientEvent> => {
@@ -89,15 +94,24 @@ export default function EventDetailsClient({ slug }: { slug: string }) {
       }
       return toClientEvent(res.data.event);
     },
+    // Once the event is gone a refetch (e.g. on window focus) can only fail
+    enabled: !isEventDeleted,
   });
 
   if (isPending) return <p>loading...</p>;   // only hit if hydration missed
-  if (isError || !event) return <p>Event not found</p>;
+  // A refetch already in flight when the event was deleted may still fail. Keep the page up
+  // in that case, so the modal explains what happened.
+  if (!event || (isError && !isEventDeleted)) return <p>Event not found</p>;
 
-  return <EventDetails event={event} slug={slug} />;
+  return (
+    <>
+      <EventDetails event={event} slug={slug} onEventDeleted={() => setIsEventDeleted(true)} />
+      <EventDeletedModal eventTitle={event.title} isOpen={isEventDeleted} />
+    </>
+  );
 }
 
-function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
+function EventDetails({ event, slug, onEventDeleted }: { event: ClientEvent, slug: string, onEventDeleted: () => void }) {
 
   const mapRef = useRef<MapRef>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -115,6 +129,8 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
   const [isEventStopPanelOpen, setIsEventStopPanelOpen] = useState(false);
   const [isEventDetailsPanelOpen, setIsEventDetailsPanelOpen] = useState(false);
   const [isDeleteStopModalOpen, setIsDeleteStopModalOpen] = useState(false);
+  const [isDeleteEventModalOpen, setIsDeleteEventModalOpen] = useState(false);
+  const isDeletingEventRef = useRef(false); // true once this tab starts deleting the event
 
   const { user: clerkUser } = useUser();
 
@@ -181,7 +197,27 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
     onRoleChanged: (msg) => {
       if (myUserId !== undefined && msg.userId === myUserId) setRoleChangedTo(msg.newRole);
     },
+    onEventDeleted: () => {
+      // Our own echo: this tab is already returning to the dashboard
+      if (isDeletingEventRef.current) return;
+      setIsSharingLocation(false);
+      setIsDeleteEventModalOpen(false);
+      onEventDeleted();
+    },
   });
+
+  async function onConfirmDeleteEvent() {
+    isDeletingEventRef.current = true;
+    try {
+      const res = await deleteEvent(eventId);
+      if (!res.success) throw new Error(res.message ?? "Failed to delete event");
+    } catch (err) {
+      isDeletingEventRef.current = false;
+      throw err;
+    }
+    returnToDashboard();
+  }
+
   const activeStopId = event.active_stop_id ?? null;
 
   const setActiveStopMtn = useMutation({
@@ -568,6 +604,12 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
       </AnimatePresence>
 
 
+      <DeleteEventModal
+        event={isDeleteEventModalOpen ? event : null}
+        onClose={() => setIsDeleteEventModalOpen(false)}
+        onConfirm={onConfirmDeleteEvent}
+      />
+
       {/* Left panel that manages all the stops and participants */}
       <EventManagementSidePanel
         eventId={event.id}
@@ -594,7 +636,7 @@ function EventDetails({ event, slug }: { event: ClientEvent, slug: string }) {
       )}
 
       {/* Dismissable right panel that shows the event details */}
-      <EventDetailsSidePanel event={event} members={eventMembers} isOpen={isEventDetailsPanelOpen} onDismiss={onDismissEventDetailsPanel} />
+      <EventDetailsSidePanel event={event} members={eventMembers} isOpen={isEventDetailsPanelOpen} onDismiss={onDismissEventDetailsPanel} onDeleteEvent={() => setIsDeleteEventModalOpen(true)} />
 
       {/* Dismissable right panel that shows a selected event details */}
       {selectedEventStop && (() => {

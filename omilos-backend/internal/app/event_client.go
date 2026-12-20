@@ -134,6 +134,11 @@ const createEventQuery = `
 	VALUES($1, $2, $3, $4, $5, $6) RETURNING id;
 `
 
+const deleteEventQuery = `
+	DELETE FROM events
+	WHERE id = $1 AND host_id = $2;
+`
+
 const getEventIdForSlugQuery = `
 	SELECT id
 	FROM events
@@ -393,6 +398,26 @@ func (e *EventClient) CreateNewEventTx(ctx context.Context, hostId int64, event 
 	}
 
 	return newSlug, nil
+}
+
+// DeleteEvent is a host-only action that hard-deletes an event. Its stops, members,
+// stop statuses and notifications are removed with it by ON DELETE CASCADE.
+// Returns ErrEventNotFound if the event doesn't exist or hostId isn't its host.
+func (e *EventClient) DeleteEvent(ctx context.Context, eventId int64, hostId int64) error {
+	res, err := e.db.Conn().ExecContext(ctx, deleteEventQuery, eventId, hostId)
+	if err != nil {
+		return err
+	}
+
+	rowsAffected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return ErrEventNotFound
+	}
+
+	return nil
 }
 
 // IsEventMember reports whether userId is the host of eventId or an accepted member of it.

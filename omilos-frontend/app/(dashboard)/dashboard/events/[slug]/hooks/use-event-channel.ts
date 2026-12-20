@@ -14,6 +14,8 @@ const MAX_RETRY_DELAY_MS = 30_000;
 type EventChannelOptions = {
   // Called for every role change in this event; the caller decides if it's about them
   onRoleChanged?: (message: RoleChangedMessage) => void;
+  // Called when the event is deleted, including by this user (the host gets their own echo)
+  onEventDeleted?: () => void;
 };
 
 /**
@@ -41,6 +43,11 @@ export function useEventChannel(eventId: number, slug: string, options: EventCha
     onRoleChangedRef.current = options.onRoleChanged;
   }, [options.onRoleChanged]);
 
+  const onEventDeletedRef = useRef(options.onEventDeleted);
+  useEffect(() => {
+    onEventDeletedRef.current = options.onEventDeleted;
+  }, [options.onEventDeleted]);
+
   // One connection per event. Runs again only when the event or sign-in state changes.
   useEffect(() => {
     if (!isSignedIn || !process.env.NEXT_PUBLIC_APPSYNC_EVENTS_ENDPOINT) return
@@ -63,6 +70,7 @@ export function useEventChannel(eventId: number, slug: string, options: EventCha
         case "stop_deleted": return [stopsKey(eventId), eventKey(slug)] // may clear active_stop_id
         case "members": return [membersKey(eventId)]
         case "role": return [membersKey(eventId)] // roles are shown in the member list
+        case "event_deleted": return [] // refetching would only fail; the caller handles it
         default: return [] // unknown or future types are ignored rather than crashing
       }
     }
@@ -147,6 +155,7 @@ export function useEventChannel(eventId: number, slug: string, options: EventCha
           next: ({ event }: { event: EventChannelMessage }) => {
             for (const key of keysFor(event?.type)) invalidate(key)
             if (event?.type === "role") onRoleChangedRef.current?.(event)
+            if (event?.type === "event_deleted") onEventDeletedRef.current?.()
           },
           // Subscription dropped or was rejected: reconnect from scratch
           error: (err) => {

@@ -96,6 +96,7 @@ func (s *Server) RegisterRoutes(database database.Service) http.Handler {
 				r.Get("/members", eventHandler.GetEventMembers)
 				r.Patch("/members/role", eventHandler.UpdateEventMemberRole)
 				r.Patch("/", eventHandler.UpdateEventDetails)
+				r.Delete("/", eventHandler.DeleteEvent) // host-only: only hosts get Event:delete
 			})
 
 			r.Group(func(r chi.Router) {

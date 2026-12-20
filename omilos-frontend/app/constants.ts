@@ -22,6 +22,7 @@ export const createApiRoutes = (baseUrl: string) => {
       list: `${baseUrl}/events`,
       details: (slug: string) => `${baseUrl}/events/details/${slug}`,
       update: (eventId: number) => `${baseUrl}/events/${eventId}`,
+      deleteEvent: (eventId: number) => `${baseUrl}/events/${eventId}`,
       members: {
         list: (eventId: number) => `${baseUrl}/events/${eventId}/members`,
         invite: (eventId: number) => `${baseUrl}/events/${eventId}/members`,

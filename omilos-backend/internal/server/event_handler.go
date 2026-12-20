@@ -554,6 +554,38 @@ func (h *EventHandler) UpdateEventDetails(w http.ResponseWriter, r *http.Request
 	httpio.JSON(w, r, http.StatusOK, nil)
 }
 
+// DeleteEvent hard-deletes an event and everything under it. EventMiddleware
+// only lets hosts reach this handler; the query also checks host_id.
+func (h *EventHandler) DeleteEvent(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		logger.Events.Error("no user in context", zap.String("path", r.URL.Path))
+		httpio.InternalError(w, r, errors.New("no user in context"))
+		return
+	}
+
+	eventId, err := parseEventIdPathValue(r)
+	if err != nil {
+		logger.Events.Warn("failed to parse eventId path parameter", zap.String("path", r.URL.Path), zap.Error(err))
+		httpio.BadRequest(w, r, err)
+		return
+	}
+
+	if err := h.client.DeleteEvent(r.Context(), eventId, user.Id); err != nil {
+		if errors.Is(err, app.ErrEventNotFound) {
+			logger.Events.Warn("event not found or user is not the host", zap.Int64("eventId", eventId), zap.Int64("userId", user.Id))
+			httpio.Error(w, r, http.StatusNotFound, app.ErrEventNotFound.Error(), err)
+			return
+		}
+		logger.Events.Error("failed to delete event", zap.Int64("eventId", eventId), zap.Int64("userId", user.Id), zap.String("path", r.URL.Path), zap.Error(err))
+		httpio.InternalError(w, r, err)
+		return
+	}
+
+	logger.Events.Info("successfully deleted event", zap.Int64("eventId", eventId), zap.Int64("userId", user.Id))
+	httpio.NoContent(w, r, http.StatusNoContent)
+}
+
 type GetEventMembersPayload struct {
 	Members []app.EventMember `json:"members"`
 }

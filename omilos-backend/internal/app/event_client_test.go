@@ -594,3 +594,86 @@ func TestEventsDeleteStop(t *testing.T) {
 		assert.Equal(t, activeStop, event.ActiveStopId)
 	})
 }
+
+func TestEventsDeleteEvent(t *testing.T) {
+	userClient := NewUserClient(TestManager.TestDB)
+	eventClient := NewEventClient(TestManager.TestDB, userClient)
+	ctx := context.Background()
+
+	// Seed data: user 1 hosts event 1, user 2 hosts event 2. Event 2 has
+	// stops 1-3, and stops 1 and 3 have member statuses.
+	countRows := func(t *testing.T, query string, eventId int64) int {
+		t.Helper()
+		var n int
+		require.NoError(t, TestManager.TestDB.Conn().Get(&n, query, eventId))
+		return n
+	}
+	eventCount := func(t *testing.T, eventId int64) int {
+		return countRows(t, `SELECT COUNT(*) FROM events WHERE id = $1`, eventId)
+	}
+	stopCount := func(t *testing.T, eventId int64) int {
+		return countRows(t, `SELECT COUNT(*) FROM event_stops WHERE event_id = $1`, eventId)
+	}
+	memberCount := func(t *testing.T, eventId int64) int {
+		return countRows(t, `SELECT COUNT(*) FROM event_members WHERE event_id = $1`, eventId)
+	}
+	notificationCount := func(t *testing.T, eventId int64) int {
+		return countRows(t, `SELECT COUNT(*) FROM event_notifications WHERE event_id = $1`, eventId)
+	}
+	statusCount := func(t *testing.T) int {
+		t.Helper()
+		var n int
+		require.NoError(t, TestManager.TestDB.Conn().Get(&n, `SELECT COUNT(*) FROM stop_member_status`))
+		return n
+	}
+
+	t.Run("Host deletes the event and all of its child rows", func(t *testing.T) {
+		restoreDBAfterTest(t)
+
+		// Give the event an active stop and a notification that points at a
+		// stop, so every foreign key into events and event_stops is exercised.
+		activeStop := int64(1)
+		require.NoError(t, eventClient.UpdateActiveStop(2, &activeStop))
+		_, err := TestManager.TestDB.Conn().Exec(
+			`INSERT INTO event_notifications(event_id, stop_id, actor_id, type, new_status) VALUES (2, 1, 1, 'stop_status', 'arrived')`)
+		require.NoError(t, err)
+
+		require.Equal(t, 3, statusCount(t))
+		require.Equal(t, 1, notificationCount(t, 2))
+
+		require.NoError(t, eventClient.DeleteEvent(ctx, 2, 2))
+
+		assert.Equal(t, 0, eventCount(t, 2))
+		assert.Equal(t, 0, stopCount(t, 2))
+		assert.Equal(t, 0, memberCount(t, 2))
+		assert.Equal(t, 0, notificationCount(t, 2))
+		assert.Equal(t, 0, statusCount(t)) // all seeded statuses belong to event 2's stops
+
+		// Event 1 is untouched.
+		assert.Equal(t, 1, eventCount(t, 1))
+		assert.Equal(t, 4, memberCount(t, 1))
+	})
+
+	tests := []struct {
+		name    string
+		eventId int64
+		userId  int64
+	}{
+		{name: "Non-host member cannot delete the event", eventId: 2, userId: 1},
+		{name: "Host of another event cannot delete the event", eventId: 1, userId: 2},
+		{name: "Nonexistent event", eventId: 999, userId: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			restoreDBAfterTest(t)
+
+			err := eventClient.DeleteEvent(ctx, tt.eventId, tt.userId)
+			assert.ErrorIs(t, err, ErrEventNotFound)
+
+			assert.Equal(t, 1, eventCount(t, 1))
+			assert.Equal(t, 1, eventCount(t, 2))
+			assert.Equal(t, 3, stopCount(t, 2))
+		})
+	}
+}

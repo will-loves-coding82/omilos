@@ -400,6 +400,31 @@ export async function updateEventDetails(eventId: number, formData: FormData): P
   }
 }
 
+export async function deleteEvent(eventId: number): Promise<ActionResponse<null>> {
+  try {
+    const res = await apiFetch(API_ROUTES.events.deleteEvent(eventId), {
+      method: "DELETE",
+    })
+
+    if (!res.ok) {
+      const body = await res.text()
+      console.error("Delete event failed:", res.status, body)
+      return { success: false, data: null, message: "Failed to delete event" }
+    }
+
+    // Tell everyone who has the event open that it's gone
+    await publishEventMessage(eventId, { type: "event_deleted" })
+    return { success: true, data: null }
+  } catch (err) {
+    console.error("Error deleting event:", err)
+    return {
+      success: false,
+      data: null,
+      message: err instanceof Error ? err.message : "An unknown error occurred",
+    }
+  }
+}
+
 export async function getEventStops(eventId: number): Promise<ActionResponse<{ stops: EventStop[] }>> {
   try {
     const res = await apiFetch(API_ROUTES.events.stops.list(eventId), { method: "GET" })

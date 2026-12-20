@@ -1,15 +1,17 @@
 "use client";
 
 import { CreateEventModal } from "./create-event-modal";
+import { DeleteEventModal } from "./delete-event-modal";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { ClientEvent } from "@/app/types/client-types";
 import { usePageActions } from "../../components/context/header-actions-context";
-import { UserButton } from "@clerk/nextjs";
+import { UserButton, useAuth } from "@clerk/nextjs";
 import { Calendar, Ellipsis, SquareArrowOutUpRight, Trash2, UserGroup, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { formatEventDate } from "@/app/utils";
+import { deleteEvent } from "@/app/actions/event-actions";
 
 export type EventsClientProps = {
   events: ClientEvent[]
@@ -17,7 +19,10 @@ export type EventsClientProps = {
 
 export function EventsClient({ events }: EventsClientProps) {
   const [isCreateEventModalOpen, setCreateEventModalOpen] = useState(false);
+  const [eventToDelete, setEventToDelete] = useState<ClientEvent | null>(null);
+  const [deletedIds, setDeletedIds] = useState<number[]>([]); // hides a deleted event until the refreshed list arrives
   const router = useRouter();
+  const { userId: clerkId } = useAuth();
 
   function openCreateModal() {
     setCreateEventModalOpen(true);
@@ -25,6 +30,14 @@ export function EventsClient({ events }: EventsClientProps) {
 
   function closeCreateModal() {
     setCreateEventModalOpen(false);
+  }
+
+  async function onConfirmDeleteEvent(event: ClientEvent) {
+    const res = await deleteEvent(event.id);
+    if (!res.success) throw new Error(res.message ?? "Failed to delete event");
+    setDeletedIds(prev => [...prev, event.id]);
+    setEventToDelete(null);
+    router.refresh();
   }
 
   // Renders custom header actions for this event
@@ -37,14 +50,21 @@ export function EventsClient({ events }: EventsClientProps) {
   return (
     <section className="flex flex-col w-full h-full max-w-[1700px] mx-auto py-6 gap-16">
       <CreateEventModal isOpen={isCreateEventModalOpen} onClose={closeCreateModal} />
+      <DeleteEventModal event={eventToDelete} onClose={() => setEventToDelete(null)} onConfirm={onConfirmDeleteEvent} />
       <section id="header" className="flex justify-between w-full px-4">
         <div id="options-group" className="flex gap-8">
           <button id="create-event-btn" className="hover:cursor-pointer bg-button-primary text-white rounded-lg px-4 py-2 bg-bg-secondary font-medium" onClick={() => openCreateModal()}>Create</button>
         </div>
       </section>
       <section id="collection" className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4 px-4 w-full">
-        {events.map(h => (
-          <EventPreviewCard key={h.slug} event={h} onClick={() => router.push(`/dashboard/events/${h.slug}`)} />
+        {events.filter(h => !deletedIds.includes(h.id)).map(h => (
+          <EventPreviewCard
+            key={h.slug}
+            event={h}
+            isHost={h.members.some(m => m.user.id === h.host_id && m.user.clerk_id === clerkId)}
+            onClick={() => router.push(`/dashboard/events/${h.slug}`)}
+            onDelete={() => setEventToDelete(h)}
+          />
         ))}
       </section>
     </section>
@@ -52,11 +72,17 @@ export function EventsClient({ events }: EventsClientProps) {
 }
 
 
-function EventPreviewCard({ event, onClick }: { event: ClientEvent, onClick: () => void }) {
+type EventPreviewCardProps = {
+  event: ClientEvent,
+  isHost: boolean, // only hosts can delete an event
+  onClick: () => void,
+  onDelete: () => void,
+}
+
+function EventPreviewCard({ event, isHost, onClick, onDelete }: EventPreviewCardProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const [isMembersModalOpen, setIsMembersModalOpen] = useState(false);
-  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
 
   useEffect(() => {
     if (!isMenuOpen) return;
@@ -206,7 +232,7 @@ function EventPreviewCard({ event, onClick }: { event: ClientEvent, onClick: () 
             <AnimatePresence>
               {isMenuOpen && (
                 <motion.div
-                  className="absolute right-0 bottom-full mb-2 w-44 bg-bg-primary border border-border-transparent shadow-md rounded-xl z-10"
+                  className="absolute right-0 bottom-full mb-2 w-44 bg-bg-primary border border-border-transparent shadow-md rounded-xl z-10 overflow-hidden"
                   initial={{ opacity: 0, scale: 0.95, y: 4 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.95, y: 4 }}
@@ -232,10 +258,19 @@ function EventPreviewCard({ event, onClick }: { event: ClientEvent, onClick: () 
                     <SquareArrowOutUpRight size={16} />
                     View details
                   </button>
-                  <button onClick={(e) => e.stopPropagation()} className="w-full flex items-center gap-2 px-3 py-2 text-sm text-text-danger rounded-b-xl hover:bg-bg-secondary hover:cursor-pointer">
-                    <Trash2 size={16} />
-                    Delete
-                  </button>
+                  {isHost &&
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsMenuOpen(false);
+                        onDelete();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-sm font-medium text-text-danger rounded-b-xl hover:bg-bg-secondary hover:cursor-pointer"
+                    >
+                      <Trash2 size={16} />
+                      Delete
+                    </button>
+                  }
                 </motion.div>
               )}
             </AnimatePresence>
