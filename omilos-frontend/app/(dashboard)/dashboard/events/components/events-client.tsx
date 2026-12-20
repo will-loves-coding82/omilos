@@ -2,16 +2,22 @@
 
 import { CreateEventModal } from "./create-event-modal";
 import { DeleteEventModal } from "./delete-event-modal";
+import { EventFilterDrawer } from "./event-filter-drawer";
+import { EventSortMenu } from "./event-sort-menu";
+import { countActiveFilters, EMPTY_FILTERS, EventFilters, EventSort, filterEvents, isEventHost, sortEvents } from "./event-filters";
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { ClientEvent } from "@/app/types/client-types";
 import { usePageActions } from "../../components/context/header-actions-context";
 import { UserButton, useAuth } from "@clerk/nextjs";
-import { Calendar, Ellipsis, SquareArrowOutUpRight, Trash2, UserGroup, X } from "lucide-react";
+import { Calendar, Ellipsis, FilterIcon, MapPinPlus, SquareArrowOutUpRight, Trash2, UserGroup, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { formatEventDate } from "@/app/utils";
 import { deleteEvent } from "@/app/actions/event-actions";
+import clsx from "clsx";
+
+const FILTER_DRAWER_ID = "event-filter-drawer";
 
 export type EventsClientProps = {
   events: ClientEvent[]
@@ -21,8 +27,21 @@ export function EventsClient({ events }: EventsClientProps) {
   const [isCreateEventModalOpen, setCreateEventModalOpen] = useState(false);
   const [eventToDelete, setEventToDelete] = useState<ClientEvent | null>(null);
   const [deletedIds, setDeletedIds] = useState<number[]>([]); // hides a deleted event until the refreshed list arrives
+  const [sort, setSort] = useState<EventSort>("newest");
+  const [filters, setFilters] = useState<EventFilters>(EMPTY_FILTERS);
+  const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
   const router = useRouter();
   const { userId: clerkId } = useAuth();
+
+  const currentEvents = events.filter(e => !deletedIds.includes(e.id));
+  const visibleEvents = sortEvents(filterEvents(currentEvents, filters, clerkId), sort);
+  const activeFilterCount = countActiveFilters(filters);
+
+  function closeFilterDrawer() {
+    setIsFilterDrawerOpen(false);
+    filterButtonRef.current?.focus(); // the drawer's close button is about to become unreachable
+  }
 
   function openCreateModal() {
     setCreateEventModalOpen(true);
@@ -48,26 +67,79 @@ export function EventsClient({ events }: EventsClientProps) {
   )
 
   return (
-    <section className="flex flex-col w-full h-full max-w-[1700px] mx-auto py-6 gap-16">
+    <div className="flex w-full h-full overflow-hidden">
       <CreateEventModal isOpen={isCreateEventModalOpen} onClose={closeCreateModal} />
       <DeleteEventModal event={eventToDelete} onClose={() => setEventToDelete(null)} onConfirm={onConfirmDeleteEvent} />
-      <section id="header" className="flex justify-between w-full px-4">
-        <div id="options-group" className="flex gap-8">
-          <button id="create-event-btn" className="hover:cursor-pointer bg-button-primary text-white rounded-lg px-4 py-2 bg-bg-secondary font-medium" onClick={() => openCreateModal()}>Create</button>
-        </div>
-      </section>
-      <section id="collection" className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4 px-4 w-full">
-        {events.filter(h => !deletedIds.includes(h.id)).map(h => (
-          <EventPreviewCard
-            key={h.slug}
-            event={h}
-            isHost={h.members.some(m => m.user.id === h.host_id && m.user.clerk_id === clerkId)}
-            onClick={() => router.push(`/dashboard/events/${h.slug}`)}
-            onDelete={() => setEventToDelete(h)}
-          />
-        ))}
-      </section>
-    </section>
+
+      <EventFilterDrawer
+        id={FILTER_DRAWER_ID}
+        isOpen={isFilterDrawerOpen}
+        onClose={closeFilterDrawer}
+        filters={filters}
+        onChange={setFilters}
+      />
+
+      {/* Scrolls on its own, so the filter drawer stays in place beside it */}
+      <div className="flex-1 min-w-0 h-full overflow-y-auto [scrollbar-width:none]">
+        <section className="flex flex-col w-full max-w-[1700px] mx-auto py-6 gap-10">
+          <div className="flex flex-col gap-4">
+            <section id="header" className="flex justify-between w-full px-4">
+              <div id="options-group" className="flex items-center gap-3">
+                <button id="create-event-btn" className="flex items-center gap-2 hover:cursor-pointer bg-bg-info text-white rounded-md px-4 py-2 text-sm font-medium" onClick={() => openCreateModal()}>
+                  <MapPinPlus size={16} aria-hidden="true" />
+                  Create
+                </button>
+
+                <EventSortMenu value={sort} onChange={setSort} />
+
+                <button
+                  ref={filterButtonRef}
+                  onClick={() => setIsFilterDrawerOpen(prev => !prev)}
+                  aria-expanded={isFilterDrawerOpen}
+                  aria-controls={FILTER_DRAWER_ID}
+                  className={clsx(
+                    "flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium text-text-secondary hover:cursor-pointer hover:bg-bg-tertiary",
+                    isFilterDrawerOpen ? "bg-bg-tertiary" : "bg-bg-secondary"
+                  )}
+                >
+                  Filters
+                  {activeFilterCount > 0 && (
+                    <span aria-label={`${activeFilterCount} active`} className="flex size-4 items-center justify-center rounded-full bg-bg-info text-[10px] text-white">{activeFilterCount}</span>
+                  )}
+                </button>
+              </div>
+            </section>
+            <hr className="mx-4 border-border-primary" />
+          </div>
+
+          {/* Fewer columns while the drawer is open, so the cards don't get too narrow */}
+          <section
+            id="collection"
+            className={clsx(
+              "grid grid-cols-1 gap-4 px-4 w-full",
+              isFilterDrawerOpen ? "xl:grid-cols-2 2xl:grid-cols-3" : "lg:grid-cols-2 xl:grid-cols-3"
+            )}
+          >
+            {visibleEvents.map(h => (
+              <EventPreviewCard
+                key={h.slug}
+                event={h}
+                isHost={isEventHost(h, clerkId)}
+                onClick={() => router.push(`/dashboard/events/${h.slug}`)}
+                onDelete={() => setEventToDelete(h)}
+              />
+            ))}
+          </section>
+
+          {currentEvents.length > 0 && visibleEvents.length === 0 && (
+            <div className="flex flex-col items-center gap-4 px-4 text-center">
+              <p className="text-text-secondary">No events match your filters</p>
+              <button onClick={() => setFilters(EMPTY_FILTERS)} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer py-2 px-4 text-sm rounded-md">Clear filters</button>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
   )
 }
 
@@ -113,26 +185,26 @@ function EventPreviewCard({ event, isHost, onClick, onDelete }: EventPreviewCard
             />
 
             <motion.div
-              className="fixed top-1/2 left-1/2 z-50 h-[500px] w-[500px] bg-bg-primary border border-border-transparent shadow-md rounded-xl overflow-hidden p-4"
+              className="fixed top-1/2 left-1/2 z-50 flex flex-col gap-8 h-[500px] w-[calc(100%-2rem)] max-w-[500px] bg-bg-primary border border-border-transparent shadow-md rounded-xl overflow-hidden px-5 sm:px-8 py-6"
               initial={{ opacity: 0, scale: 0.95, x: "-50%", y: "-50%" }}
               animate={{ opacity: 1, scale: 1, x: "-50%", y: "-50%" }}
               exit={{ opacity: 0, scale: 0.95, x: "-50%", y: "-50%" }}
               transition={{ duration: 0.15 }}
             >
-              <section className="flex w-full justify-between">
-                <h2 className="text-xl font-medium">Event Members</h2>
-                <button onClick={() => setIsMembersModalOpen(false)} className="hover:cursor-pointer hover:bg-bg-tertiary bg-bg-secondary rounded-md p-2 w-fit h-fit">
+              <header className="flex items-center justify-between gap-3 w-full">
+                <h2 className="text-lg sm:text-2xl font-medium">Event Members</h2>
+                <button type="button" onClick={() => setIsMembersModalOpen(false)} aria-label="Dismiss" className="hover:cursor-pointer hover:bg-bg-tertiary bg-bg-secondary rounded-md p-2 w-fit h-fit shrink-0">
                   <X strokeWidth={3} size={16} />
                 </button>
-              </section>
+              </header>
 
-              <ul className="flex flex-col gap-4 mt-8">
+              <ul className="flex flex-1 flex-col gap-4 min-h-0 overflow-y-auto">
                 {
                   event.members.map(member => (
-                    <div className="flex justify-between items-center w-full" key={member.user.id}>
+                    <li className="flex justify-between items-center w-full" key={member.user.id}>
 
-                      <div className="flex gap-2">
-                        <div className="w-[24px] h-[24px] pt-1">
+                      <div className="flex gap-2 min-w-0">
+                        <div className="w-[24px] h-[24px] pt-1 shrink-0">
                           <Image
                             width={24}
                             height={24}
@@ -142,12 +214,12 @@ function EventPreviewCard({ event, isHost, onClick, onDelete }: EventPreviewCard
                           />
                         </div>
 
-                        <div className="flex flex-col">
-                          <p className="text-text-primary text-md">{member.user.username}</p>
-                          <p className="text-text-secondary text-sm">{member.user.email}</p>
+                        <div className="flex flex-col min-w-0">
+                          <p className="text-text-primary text-md truncate">{member.user.username}</p>
+                          <p className="text-text-secondary text-sm truncate">{member.user.email}</p>
                         </div>
                       </div>
-                    </div>
+                    </li>
                   ))
                 }
               </ul>

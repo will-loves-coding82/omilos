@@ -33,13 +33,33 @@ export default function DatePicker({
   useLayoutEffect(() => {
     if (!open) return;
 
+    const popover = popoverRef.current;
+    if (!popover) return;
+
+    // Opens below the button, lined up with its left edge. Flips above it or lines up with
+    // its right edge instead when the calendar would otherwise run off the screen.
     const updateCoords = () => {
       const rect = containerRef.current?.getBoundingClientRect();
-      if (rect) {
-        setCoords({ top: rect.bottom + 8, left: rect.left });
-      }
+      if (!rect) return;
+
+      const gap = 8;
+      const { offsetWidth: width, offsetHeight: height } = popover;
+
+      const fitsRight = rect.left + width + gap <= window.innerWidth;
+      const left = fitsRight ? rect.left : Math.max(gap, rect.right - width);
+
+      const below = rect.bottom + gap;
+      const above = rect.top - gap - height;
+      const lowest = window.innerHeight - height - gap;
+      const top = below <= lowest ? below : above >= gap ? above : Math.max(gap, lowest);
+
+      setCoords({ top, left });
     };
     updateCoords();
+
+    // Months have different numbers of weeks, so the height can change while it's open
+    const resizeObserver = new ResizeObserver(updateCoords);
+    resizeObserver.observe(popover);
 
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as Node;
@@ -54,6 +74,7 @@ export default function DatePicker({
     window.addEventListener("scroll", updateCoords, true);
     window.addEventListener("resize", updateCoords);
     return () => {
+      resizeObserver.disconnect();
       document.removeEventListener("mousedown", handleClickOutside);
       window.removeEventListener("scroll", updateCoords, true);
       window.removeEventListener("resize", updateCoords);
@@ -64,16 +85,10 @@ export default function DatePicker({
     <div ref={containerRef} className="relative w-fit">
       <button
         type="button"
-        onClick={() => {
-          const rect = containerRef.current?.getBoundingClientRect();
-          if (rect) {
-            setCoords({ top: rect.bottom + 8, left: rect.left });
-          }
-          setOpen((prev) => !prev);
-        }}
+        onClick={() => setOpen((prev) => !prev)}
         className={
           className ??
-          "flex items-center justify-between gap-3 rounded-lg border border-border-primary bg-bg-primary px-3 py-2 text-sm text-text-primary hover:bg-bg-secondary"
+          "flex items-center justify-between gap-3 rounded-md border border-border-primary bg-bg-primary px-3 py-2 text-sm text-text-primary hover:bg-bg-secondary"
         }
       >
         <span className={value ? "text-text-primary" : "text-text-secondary"}>
@@ -115,7 +130,7 @@ export default function DatePicker({
               day_button:
                 "size-9 rounded-md text-text-blue hover:bg-bg-secondary transition-colors",
               today: "font-semibold text-info",
-              selected: "[&>button]:bg-info [&>button]:text-text-inverse [&>button]:hover:bg-info",
+              selected: "[&>button]:bg-bg-info [&>button]:text-text-inverse [&>button]:hover:bg-bg-info",
               outside: "text-text-disabled",
               disabled: "text-text-disabled",
             }}

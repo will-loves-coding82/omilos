@@ -22,13 +22,13 @@ export default function RemovedFromEventPage() {
         <div className="flex w-full flex-col gap-3 sm:flex-row">
           <Link
             href="/dashboard/invitations"
-            className="w-full rounded-lg bg-bg-secondary px-4 py-2 hover:cursor-pointer hover:bg-bg-tertiary"
+            className="w-full rounded-md bg-bg-secondary px-4 py-2 text-sm hover:cursor-pointer hover:bg-bg-tertiary"
           >
             View invitations
           </Link>
           <Link
             href="/dashboard/events"
-            className="w-full rounded-lg bg-button-primary px-4 py-2 text-text-inverse hover:cursor-pointer hover:opacity-90"
+            className="w-full rounded-md bg-button-primary px-4 py-2 text-sm text-text-inverse hover:cursor-pointer hover:opacity-90"
           >
             Back to events
           </Link>

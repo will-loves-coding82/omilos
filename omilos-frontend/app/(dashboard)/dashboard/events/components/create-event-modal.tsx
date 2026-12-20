@@ -1,7 +1,7 @@
 "use client";
-import { CircleX, ImagePlus, X } from "lucide-react";
+import { CircleX, ImagePlus, Search, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState, type MouseEvent } from "react";
 import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
 import DatePicker from "@/app/components/date-picker";
@@ -63,7 +63,9 @@ export function CreateEventModal({ isOpen, onClose }: CreateEventModalProps) {
     { id: 3, title: "Add a fun cover image" }
   ]
 
-  function nextStep() {
+  function nextStep(e: MouseEvent) {
+    // The footer buttons stay in the same spot on every step, so a double-click would skip one
+    if (e.detail > 1) return
     setDirection(1)
     setStep(prev => Math.min(3, prev + 1))
   }
@@ -208,22 +210,23 @@ export function CreateEventModal({ isOpen, onClose }: CreateEventModalProps) {
 
           {/* Modal box */}
           <motion.div
-            className="h-[540px] w-full max-w-[540px] bg-bg-primary border-1 border-border-primary fixed top-1/2 left-1/2 rounded-2xl shadow-lg z-50 overflow-hidden"
+            className="h-[500px] w-[calc(100%-2rem)] max-w-[540px] bg-bg-primary border-1 border-border-primary fixed top-1/2 left-1/2 rounded-xl shadow-lg z-50 overflow-hidden"
             initial={{ opacity: 0, scale: 0.95, x: "-50%", y: "-50%" }}
             animate={{ opacity: 1, scale: 1, x: "-50%", y: "-50%" }}
             exit={{ opacity: 0, scale: 0.95, x: "-50%", y: "-50%" }}
             transition={{ duration: 0.15 }}
           >
-            <div className="h-full flex flex-col overflow-y-auto pl-8 p-4 [scrollbar-gutter:stable]">
-              {/* Dismiss modal button */}
-              <section className="flex justify-end w-full">
-                <button onClick={() => onClose()} className="hover:cursor-pointer hover:bg-bg-tertiary bg-bg-secondary rounded-md p-2 w-fit h-fit">
+            <div className="h-full flex flex-col gap-8 overflow-y-auto px-5 sm:px-8 py-6">
+              {/* Current step's title and dismiss button */}
+              <header className="flex items-center justify-between gap-3 w-full">
+                <h2 className="text-lg sm:text-2xl font-medium">{steps[step - 1].title}</h2>
+                <button type="button" onClick={() => onClose()} aria-label="Dismiss" className="hover:cursor-pointer hover:bg-bg-tertiary bg-bg-secondary rounded-md p-2 w-fit h-fit shrink-0">
                   <X strokeWidth={3} size={16} />
                 </button>
-              </section>
+              </header>
 
               {/* Multistep Form */}
-              <form action={onSubmit}>
+              <form action={onSubmit} className="flex flex-1 flex-col">
                 <AnimatePresence mode="wait" custom={direction} initial={false}>
                   {
                     step === 1 &&
@@ -235,9 +238,8 @@ export function CreateEventModal({ isOpen, onClose }: CreateEventModalProps) {
                       animate="center"
                       exit="exit"
                       transition={{ duration: 0.1, ease: "easeOut" }}
-                      className="flex flex-col gap-8 h-full w-full justify-between mx-auto"
+                      className="flex flex-1 flex-col gap-8 w-full justify-between"
                     >
-                      <h2 className="text-2xl text-left font-medium">{steps[step - 1].title}</h2>
                       <section className="flex flex-col gap-4">
                         <input
                           name="title"
@@ -262,15 +264,10 @@ export function CreateEventModal({ isOpen, onClose }: CreateEventModalProps) {
                         <input type="hidden" name="date" value={date ? toEventDateString(date) : ""} />
                       </section>
 
-
-                      <button
-                        type="button"
-                        onClick={nextStep}
-                        disabled={!isStep1Valid}
-                        className="bg-button-primary hover:cursor-pointer text-white px-4 py-2 rounded-md disabled:opacity-40 disabled:cursor-not-allowed"
-                      >
-                        Continue
-                      </button>
+                      <div className="flex gap-4">
+                        <button type="button" onClick={() => onClose()} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md">Cancel</button>
+                        <button type="button" onClick={nextStep} disabled={!isStep1Valid} className="bg-bg-info text-white hover:opacity-90 hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md disabled:opacity-40 disabled:cursor-not-allowed">Continue</button>
+                      </div>
                     </motion.div>
                   }
 
@@ -284,9 +281,8 @@ export function CreateEventModal({ isOpen, onClose }: CreateEventModalProps) {
                       animate="center"
                       exit="exit"
                       transition={{ duration: 0.1, ease: "easeOut" }}
-                      className="flex flex-col gap-12 w-full justify-center mx-auto"
+                      className="flex flex-1 flex-col gap-8 w-full justify-between"
                     >
-                      <h2 className="text-2xl text-center font-medium">{steps[step - 1].title}</h2>
                       <section className="flex flex-col gap-4">
                         {/* Step 1's fields unmount when this step is shown; mirror them
                             here so they're still present in FormData on submit. */}
@@ -295,13 +291,15 @@ export function CreateEventModal({ isOpen, onClose }: CreateEventModalProps) {
                         <input type="hidden" name="date" value={date ? toEventDateString(date) : ""} />
 
                         <div className="relative">
+                          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary pointer-events-none" />
                           <input
+                            autoFocus
                             placeholder="Search users"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             onFocus={() => searchResults.length > 0 && setIsDropdownOpen(true)}
                             onBlur={() => setTimeout(() => setIsDropdownOpen(false), 150)}
-                            className="bg-bg-secondary w-full rounded-md p-2"
+                            className="bg-bg-secondary w-full rounded-md py-2 pl-9 pr-4"
                             autoComplete="off"
                           />
 
@@ -362,23 +360,12 @@ export function CreateEventModal({ isOpen, onClose }: CreateEventModalProps) {
                             ))}
                           </AnimatePresence>
                         </section>
-                        <button
-                          type="button"
-                          onClick={nextStep}
-                          disabled={!isStep1Valid}
-                          className="bg-button-primary hover:cursor-pointer text-white p-2 rounded-md disabled:opacity-40 disabled:cursor-not-allowed mt-12"
-                        >
-                          Continue
-                        </button>
-                        <button
-                          type="button"
-                          onClick={prevStep}
-                          disabled={!isStep1Valid}
-                          className="hover:cursor-pointer text-text-danger p-2 rounded-md disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          Back
-                        </button>
                       </section>
+
+                      <div className="flex gap-4">
+                        <button type="button" onClick={prevStep} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md">Back</button>
+                        <button type="button" onClick={nextStep} disabled={!isStep1Valid} className="bg-bg-info text-white hover:opacity-90 hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md disabled:opacity-40 disabled:cursor-not-allowed">Continue</button>
+                      </div>
                     </motion.div>
                   }
 
@@ -392,10 +379,8 @@ export function CreateEventModal({ isOpen, onClose }: CreateEventModalProps) {
                       animate="center"
                       exit="exit"
                       transition={{ duration: 0.1, ease: "easeOut" }}
-                      className="flex flex-col gap-6 h-full w-full justify-between mx-auto"
+                      className="flex flex-1 flex-col gap-6 w-full justify-between"
                     >
-
-                      <h2 className="text-2xl text-center font-medium">{steps[step - 1].title}</h2>
                       <input type="hidden" name="title" value={title} />
                       <input type="hidden" name="description" value={description} />
                       <input type="hidden" name="date" value={date ? toEventDateString(date) : ""} />
@@ -463,14 +448,14 @@ export function CreateEventModal({ isOpen, onClose }: CreateEventModalProps) {
                               <button
                                 type="button"
                                 onClick={cancelCrop}
-                                className="bg-bg-secondary hover:cursor-pointer text-text-primary px-4 py-2 rounded-md"
+                                className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer text-text-primary px-4 py-2 text-sm rounded-md"
                               >
                                 Cancel
                               </button>
                               <button
                                 type="button"
                                 onClick={confirmCrop}
-                                className="bg-button-primary text-white px-4 py-2 rounded-md"
+                                className="bg-bg-info hover:opacity-90 hover:cursor-pointer text-white px-4 py-2 text-sm rounded-md"
                               >
                                 Confirm crop
                               </button>
@@ -483,20 +468,18 @@ export function CreateEventModal({ isOpen, onClose }: CreateEventModalProps) {
                         {!formState.success && formState.message && (
                           <p className="text-sm text-red-500">{formState.message}</p>
                         )}
-                        <button
-                          type="submit"
-                          disabled={pending}
-                          className="bg-button-primary hover:cursor-pointer text-white p-2 rounded-md disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          {pending ? "...Submitting" : "Submit"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={prevStep}
-                          className="hover:cursor-pointer text-text-danger p-2 rounded-md disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                          Back
-                        </button>
+                        <div className="flex gap-4">
+                          <button type="button" onClick={prevStep} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md">Back</button>
+                          <button
+                            type="submit"
+                            disabled={pending}
+                            // Ignore the second half of a double-click on the previous step's Continue
+                            onClick={(e) => { if (e.detail > 1) e.preventDefault() }}
+                            className="bg-bg-info text-white hover:opacity-90 hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            {pending ? "...Submitting" : "Submit"}
+                          </button>
+                        </div>
                       </div>
                     </motion.div>
                   }

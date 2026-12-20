@@ -54,7 +54,7 @@ export function EventDeletedModal({ eventTitle, isOpen }: EventDeletedModalProps
                 <button
                   autoFocus
                   onClick={returnToDashboard}
-                  className="flex items-center justify-center gap-2 bg-button-primary text-white hover:cursor-pointer w-full py-2 px-4 rounded-lg"
+                  className="flex items-center justify-center gap-2 bg-button-primary text-white hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md"
                 >
                   <RefreshCw size={16} />
                   Refresh and return to dashboard

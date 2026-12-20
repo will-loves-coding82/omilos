@@ -135,15 +135,14 @@ export function InviteMembersModal({ eventId, members, isOpen, onClose }: Invite
               exit={{ opacity: 0, scale: 0.95, x: "-50%", y: "-50%" }}
               transition={{ duration: 0.15 }}
             >
-              <div className="h-full flex flex-col gap-6 px-8 py-4">
-                {/* Dismiss modal button */}
-                <section className="flex justify-end -mr-4">
-                  <button onClick={onClose} className="hover:cursor-pointer hover:bg-bg-tertiary bg-bg-secondary rounded-md p-2 w-fit h-fit">
+              <div className="h-full flex flex-col gap-6 px-5 sm:px-8 py-6">
+                {/* Title and dismiss button */}
+                <header className="flex items-center justify-between gap-3 w-full mb-2">
+                  <h2 id="invite-members-title" className="text-lg sm:text-2xl font-medium">Who do you want to invite?</h2>
+                  <button type="button" onClick={onClose} aria-label="Dismiss" className="hover:cursor-pointer hover:bg-bg-tertiary bg-bg-secondary rounded-md p-2 w-fit h-fit shrink-0">
                     <X strokeWidth={3} size={16} />
                   </button>
-                </section>
-
-                <h2 id="invite-members-title" className="text-2xl text-center font-medium">Who do you want to invite?</h2>
+                </header>
 
                 <div className="relative">
                   <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary pointer-events-none" />
@@ -192,7 +191,7 @@ export function InviteMembersModal({ eventId, members, isOpen, onClose }: Invite
                           disabled={isPending}
                           onClick={() => inviteMtn.mutate(user)}
                           className={clsx(
-                            "shrink-0 w-24 py-1 rounded-lg text-sm font-medium transition-colors",
+                            "shrink-0 w-24 py-1 rounded-md text-sm font-medium transition-colors",
                             isPending
                               ? "bg-bg-tertiary text-text-secondary cursor-default"
                               : "bg-button-primary text-white hover:cursor-pointer hover:opacity-90"

@@ -196,7 +196,7 @@ body {
 .event-popup .mapboxgl-popup-close-button {
   color: var(--color-text-secondary);
   background-color: var(--color-bg-secondary);
-  border-radius: 8px;
+  border-radius: 6px;
   font-size: 28px;
   padding: 6px 8px;
   top: 8px;
@@ -206,7 +206,7 @@ body {
 
 .event-popup .mapboxgl-popup-close-button:hover {
   background: var(--color-bg-tertiary);
-  border-radius: 8px;
+  border-radius: 6px;
 }
 
 /* Mobile: lift the map's bottom controls (zoom, compass, geolocate, attribution)

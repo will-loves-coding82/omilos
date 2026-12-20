@@ -122,11 +122,11 @@ function DeleteEventDialog({ event, onClose, onConfirm }: DeleteEventModalProps 
           {error && <p role="alert" className="text-text-danger text-sm">{error}</p>}
 
           <div className="flex gap-4">
-            <button type="button" onClick={dismiss} disabled={isDeleting} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-full py-2 px-4 rounded-lg disabled:opacity-50">Cancel</button>
+            <button type="button" onClick={dismiss} disabled={isDeleting} className="bg-bg-secondary hover:bg-bg-tertiary hover:cursor-pointer w-full py-2 text-sm px-4 rounded-md disabled:opacity-50">Cancel</button>
             <button
               type="submit"
               disabled={!isNameConfirmed || isDeleting}
-              className="bg-bg-danger text-white hover:opacity-90 hover:cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed w-full py-2 px-4 rounded-lg"
+              className="bg-bg-danger text-white hover:opacity-90 hover:cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed w-full py-2 text-sm px-4 rounded-md"
             >
               {isDeleting ? "Deleting..." : "Delete"}
             </button>

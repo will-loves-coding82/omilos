@@ -15,7 +15,7 @@ export function BreadCrumbHeader() {
     <header className="z-20 h-[var(--header-height)] bg-bg-primary border-b border-border-primary flex items-center justify-between px-4">
       <div className="flex items-center gap-4">
         <button
-          className="md:hidden bg-bg-secondary border-1 border-border-primary rounded-lg p-1 text-text-primary hover:cursor-pointer"
+          className="md:hidden bg-bg-secondary border-1 border-border-primary rounded-md p-1 text-text-primary hover:cursor-pointer"
           onClick={openMobileMenu}
           aria-label="Open navigation"
         >
