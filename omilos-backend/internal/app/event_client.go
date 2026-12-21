@@ -136,7 +136,8 @@ const createEventQuery = `
 
 const deleteEventQuery = `
 	DELETE FROM events
-	WHERE id = $1 AND host_id = $2;
+	WHERE id = $1 AND host_id = $2
+	RETURNING COALESCE(image_url, '');
 `
 
 const getEventIdForSlugQuery = `
@@ -271,6 +272,18 @@ const inviteEventMemberQuery = `
 	WHERE event_members.rsvp_status = 'declined' OR event_members.removed_at IS NOT NULL;
 `
 
+const getEventImageURLQuery = `
+	SELECT COALESCE(image_url, '') FROM events WHERE id = $1;
+`
+
+const lockEventImageURLQuery = `
+	SELECT COALESCE(image_url, '') FROM events WHERE id = $1 FOR UPDATE;
+`
+
+const isImageURLInUseQuery = `
+	SELECT EXISTS(SELECT 1 FROM events WHERE image_url = $1);
+`
+
 const updateEventDetailsQuery = `
 	UPDATE events
 	SET title = $1, description = $2, date = $3, image_url = $4
@@ -403,21 +416,39 @@ func (e *EventClient) CreateNewEventTx(ctx context.Context, hostId int64, event 
 // DeleteEvent is a host-only action that hard-deletes an event. Its stops, members,
 // stop statuses and notifications are removed with it by ON DELETE CASCADE.
 // Returns ErrEventNotFound if the event doesn't exist or hostId isn't its host.
-func (e *EventClient) DeleteEvent(ctx context.Context, eventId int64, hostId int64) error {
-	res, err := e.db.Conn().ExecContext(ctx, deleteEventQuery, eventId, hostId)
+//
+// If no other event uses the deleted event's cover image, it returns the image URL so the caller can
+// delete the file. Otherwise it returns an empty string.
+func (e *EventClient) DeleteEvent(ctx context.Context, eventId int64, hostId int64) (unusedImageURL string, err error) {
+	tx, err := e.db.Conn().BeginTxx(ctx, nil)
 	if err != nil {
-		return err
+		return "", err
+	}
+	defer tx.Rollback()
+
+	var imageURL string
+	err = tx.GetContext(ctx, &imageURL, deleteEventQuery, eventId, hostId)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrEventNotFound
+	}
+	if err != nil {
+		return "", err
 	}
 
-	rowsAffected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if rowsAffected == 0 {
-		return ErrEventNotFound
+	if imageURL != "" {
+		var inUse bool
+		if err = tx.GetContext(ctx, &inUse, isImageURLInUseQuery, imageURL); err != nil {
+			return "", err
+		}
+		if !inUse {
+			unusedImageURL = imageURL
+		}
 	}
 
-	return nil
+	if err = tx.Commit(); err != nil {
+		return "", err
+	}
+	return unusedImageURL, nil
 }
 
 // IsEventMember reports whether userId is the host of eventId or an accepted member of it.
@@ -496,20 +527,59 @@ func (e *EventClient) RemoveEventMember(eventId int64, userId int64, removedBy i
 	return nil
 }
 
+// GetEventImageURL returns the event's cover image URL, or an empty string if it has none.
+func (e *EventClient) GetEventImageURL(ctx context.Context, eventId int64) (string, error) {
+	var imageURL string
+	err := e.db.Conn().GetContext(ctx, &imageURL, getEventImageURLQuery, eventId)
+	return imageURL, err
+}
+
 // UpdateEventDetails is a host-only action that overwrites an event's
 // title, description, date, and cover image URL.
-func (e *EventClient) UpdateEventDetails(eventId int64, event Event) error {
+//
+// If the cover image changed and no event uses the old one anymore, it returns the old URL so the caller can
+// delete the file. Otherwise it returns an empty string. Returns ErrEventNotFound if the event doesn't exist.
+func (e *EventClient) UpdateEventDetails(ctx context.Context, eventId int64, event Event) (unusedImageURL string, err error) {
 	parsedDate, err := time.Parse(time.RFC3339, event.Date)
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	_, err = e.db.Conn().Exec(updateEventDetailsQuery, event.Title, event.Description, parsedDate, event.ImageURL, eventId)
+	tx, err := e.db.Conn().BeginTxx(ctx, nil)
 	if err != nil {
-		return err
+		return "", err
+	}
+	defer tx.Rollback()
+
+	// Locking the row means two saves can't both see the same old image and try to delete it
+	var oldImageURL string
+	err = tx.GetContext(ctx, &oldImageURL, lockEventImageURLQuery, eventId)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrEventNotFound
+	}
+	if err != nil {
+		return "", err
 	}
 
-	return nil
+	_, err = tx.ExecContext(ctx, updateEventDetailsQuery, event.Title, event.Description, parsedDate, event.ImageURL, eventId)
+	if err != nil {
+		return "", err
+	}
+
+	if oldImageURL != "" && oldImageURL != event.ImageURL {
+		var inUse bool
+		if err = tx.GetContext(ctx, &inUse, isImageURLInUseQuery, oldImageURL); err != nil {
+			return "", err
+		}
+		if !inUse {
+			unusedImageURL = oldImageURL
+		}
+	}
+
+	if err = tx.Commit(); err != nil {
+		return "", err
+	}
+	return unusedImageURL, nil
 }
 
 func (e *EventClient) GetEventMembers(eventId int64) ([]EventMember, error) {

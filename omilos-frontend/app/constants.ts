@@ -15,7 +15,7 @@ export const API_ENVIRONMENTS = {
 export const createApiRoutes = (baseUrl: string) => {
   return {
     presign: {
-      create: (file: string) => `${baseUrl}/presign?file=${file}`
+      create: (type: string, size: number) => `${baseUrl}/presign?${new URLSearchParams({ type, size: String(size) })}`
     },
     events: {
       create: `${baseUrl}/events`,

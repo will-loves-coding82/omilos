@@ -22,11 +22,13 @@ const ErrRemovedFromEventStatus = "removed_from_event"
 
 type EventHandler struct {
 	client *app.EventClient
+	images EventImages
 }
 
-func NewEventHandler(client *app.EventClient) *EventHandler {
+func NewEventHandler(client *app.EventClient, images EventImages) *EventHandler {
 	return &EventHandler{
 		client: client,
+		images: images,
 	}
 }
 
@@ -57,6 +59,12 @@ func (h *EventHandler) CreateNewEvent(w http.ResponseWriter, r *http.Request) {
 	err := json.NewDecoder(r.Body).Decode(&body)
 	if err != nil {
 		logger.Events.Warn("failed to decode request body", zap.String("path", r.URL.Path), zap.Error(err))
+		httpio.BadRequest(w, r, err)
+		return
+	}
+
+	if err := h.images.ValidateNew(body.ImageURL); err != nil {
+		logger.Events.Warn("rejected event image url", zap.Int64("userId", user.Id), zap.String("path", r.URL.Path), zap.Error(err))
 		httpio.BadRequest(w, r, err)
 		return
 	}
@@ -539,16 +547,40 @@ func (h *EventHandler) UpdateEventDetails(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	err = h.client.UpdateEventDetails(eventId, app.Event{
+	err = h.images.ValidateUpdate(body.ImageURL, func() (string, error) {
+		return h.client.GetEventImageURL(r.Context(), eventId)
+	})
+	if errors.Is(err, ErrInvalidImageURL) {
+		logger.Events.Warn("rejected event image url", zap.Int64("eventId", eventId), zap.String("path", r.URL.Path), zap.Error(err))
+		httpio.BadRequest(w, r, err)
+		return
+	}
+	if err != nil {
+		logger.Events.Error("failed to validate event image url", zap.Int64("eventId", eventId), zap.String("path", r.URL.Path), zap.Error(err))
+		httpio.InternalError(w, r, err)
+		return
+	}
+
+	unusedImageURL, err := h.client.UpdateEventDetails(r.Context(), eventId, app.Event{
 		Title:       body.Title,
 		Description: body.Description,
 		Date:        body.Date,
 		ImageURL:    body.ImageURL,
 	})
+	if errors.Is(err, app.ErrEventNotFound) {
+		logger.Events.Warn("event to update not found", zap.Int64("eventId", eventId), zap.String("path", r.URL.Path))
+		httpio.Error(w, r, http.StatusNotFound, "not found", err)
+		return
+	}
 	if err != nil {
 		logger.Events.Error("failed to update event details", zap.Int64("eventId", eventId), zap.String("path", r.URL.Path), zap.Error(err))
 		httpio.InternalError(w, r, err)
 		return
+	}
+
+	// The save already succeeded, so this only logs a failure. Not tied to the request, so a closed tab doesn't cancel it.
+	if unusedImageURL != "" {
+		h.images.Delete(context.WithoutCancel(r.Context()), unusedImageURL)
 	}
 
 	httpio.JSON(w, r, http.StatusOK, nil)
@@ -571,7 +603,8 @@ func (h *EventHandler) DeleteEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.client.DeleteEvent(r.Context(), eventId, user.Id); err != nil {
+	unusedImageURL, err := h.client.DeleteEvent(r.Context(), eventId, user.Id)
+	if err != nil {
 		if errors.Is(err, app.ErrEventNotFound) {
 			logger.Events.Warn("event not found or user is not the host", zap.Int64("eventId", eventId), zap.Int64("userId", user.Id))
 			httpio.Error(w, r, http.StatusNotFound, app.ErrEventNotFound.Error(), err)
@@ -583,6 +616,11 @@ func (h *EventHandler) DeleteEvent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	logger.Events.Info("successfully deleted event", zap.Int64("eventId", eventId), zap.Int64("userId", user.Id))
+
+	// Same as UpdateEventDetails: the event is already gone, so a failed delete is only logged
+	if unusedImageURL != "" {
+		h.images.Delete(context.WithoutCancel(r.Context()), unusedImageURL)
+	}
 	httpio.NoContent(w, r, http.StatusNoContent)
 }
 

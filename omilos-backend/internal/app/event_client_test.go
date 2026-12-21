@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -115,7 +116,7 @@ func TestEventsUpdateEventDetails(t *testing.T) {
 		ImageURL:    "New Image URL Placeholder",
 	}
 
-	updateEventErr := eventClient.UpdateEventDetails(1, update)
+	_, updateEventErr := eventClient.UpdateEventDetails(context.Background(), 1, update)
 	assert.NoError(t, updateEventErr)
 
 	savedEvent, getEventDetailsErr := eventClient.GetEventDetails(1, 1)
@@ -130,6 +131,100 @@ func TestEventsUpdateEventDetails(t *testing.T) {
 	assert.Equal(t, int64(1), savedEvent.Id)
 	assert.Equal(t, "event-slug-1", savedEvent.Slug)
 	assert.Equal(t, int64(1), savedEvent.HostId)
+}
+
+func TestEventsUpdateEventDetailsReturnsUnusedImage(t *testing.T) {
+	restoreDBAfterTest(t)
+	eventClient := NewEventClient(TestManager.TestDB, NewUserClient(TestManager.TestDB))
+	ctx := context.Background()
+
+	setImage := func(eventId int64, imageURL any) {
+		t.Helper()
+		_, err := TestManager.TestDB.Conn().Exec("UPDATE events SET image_url = $1 WHERE id = $2", imageURL, eventId)
+		require.NoError(t, err)
+	}
+	save := func(imageURL string) string {
+		t.Helper()
+		unused, err := eventClient.UpdateEventDetails(ctx, 1, Event{Title: "Event 1", Date: "2027-01-01T00:00:00Z", ImageURL: imageURL})
+		require.NoError(t, err)
+		return unused
+	}
+
+	setImage(1, "https://example.test/old.jpg")
+	assert.Equal(t, "https://example.test/old.jpg", save("https://example.test/new.jpg"), "replaced image")
+	assert.Equal(t, "", save("https://example.test/new.jpg"), "same image saved again")
+	assert.Equal(t, "https://example.test/new.jpg", save(""), "image removed")
+	assert.Equal(t, "", save("https://example.test/first.jpg"), "no previous image")
+
+	setImage(1, nil)
+	assert.Equal(t, "", save("https://example.test/first.jpg"), "NULL previous image")
+
+	// Event 2 still shows the old image, so it must not be deleted
+	setImage(1, "https://example.test/shared.jpg")
+	setImage(2, "https://example.test/shared.jpg")
+	assert.Equal(t, "", save("https://example.test/new.jpg"), "image another event uses")
+
+	_, err := eventClient.UpdateEventDetails(ctx, 9999, Event{Title: "Missing", Date: "2027-01-01T00:00:00Z"})
+	assert.ErrorIs(t, err, ErrEventNotFound)
+}
+
+func TestEventsDeleteEventReturnsUnusedImage(t *testing.T) {
+	restoreDBAfterTest(t)
+	eventClient := NewEventClient(TestManager.TestDB, NewUserClient(TestManager.TestDB))
+	ctx := context.Background()
+
+	createEvent := func(imageURL string) int64 {
+		t.Helper()
+		var id int64
+		err := TestManager.TestDB.Conn().Get(&id, `INSERT INTO events(host_id, slug, title, description, image_url, date)
+			VALUES (1, $1, 'Party', '', NULLIF($2, ''), NOW()) RETURNING id`, fmt.Sprintf("delete-image-%d", time.Now().UnixNano()), imageURL)
+		require.NoError(t, err)
+		return id
+	}
+
+	unused, err := eventClient.DeleteEvent(ctx, createEvent("https://example.test/cover.jpg"), 1)
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.test/cover.jpg", unused, "cover image of the deleted event")
+
+	unused, err = eventClient.DeleteEvent(ctx, createEvent(""), 1)
+	require.NoError(t, err)
+	assert.Equal(t, "", unused, "event without a cover image")
+
+	shared := createEvent("https://example.test/shared.jpg")
+	keeper := createEvent("https://example.test/shared.jpg")
+	unused, err = eventClient.DeleteEvent(ctx, shared, 1)
+	require.NoError(t, err)
+	assert.Equal(t, "", unused, "image another event still uses")
+
+	// Only the host can delete, and a refused delete must not report an image
+	unused, err = eventClient.DeleteEvent(ctx, keeper, 2)
+	assert.ErrorIs(t, err, ErrEventNotFound)
+	assert.Equal(t, "", unused)
+	imageURL, err := eventClient.GetEventImageURL(ctx, keeper)
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.test/shared.jpg", imageURL, "the other event keeps its image")
+}
+
+func TestEventsGetEventImageURL(t *testing.T) {
+	restoreDBAfterTest(t)
+	eventClient := NewEventClient(TestManager.TestDB, NewUserClient(TestManager.TestDB))
+
+	// Events can have no image at all, which is stored as NULL or as an empty string
+	for _, stored := range []any{"https://example.test/cover.jpg", "", nil} {
+		if _, err := TestManager.TestDB.Conn().Exec("UPDATE events SET image_url = $1 WHERE id = 1", stored); err != nil {
+			t.Fatalf("failed to set image_url: %v", err)
+		}
+		want, _ := stored.(string)
+
+		got, err := eventClient.GetEventImageURL(context.Background(), 1)
+		if err != nil || got != want {
+			t.Errorf("stored %v: expected %q, got %q (err %v)", stored, want, got, err)
+		}
+	}
+
+	if _, err := eventClient.GetEventImageURL(context.Background(), 9999); err == nil {
+		t.Error("expected an error for an event that doesn't exist")
+	}
 }
 
 func TestEventsGetMemberRole(t *testing.T) {
@@ -641,7 +736,8 @@ func TestEventsDeleteEvent(t *testing.T) {
 		require.Equal(t, 3, statusCount(t))
 		require.Equal(t, 1, notificationCount(t, 2))
 
-		require.NoError(t, eventClient.DeleteEvent(ctx, 2, 2))
+		_, err = eventClient.DeleteEvent(ctx, 2, 2)
+		require.NoError(t, err)
 
 		assert.Equal(t, 0, eventCount(t, 2))
 		assert.Equal(t, 0, stopCount(t, 2))
@@ -668,7 +764,7 @@ func TestEventsDeleteEvent(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			restoreDBAfterTest(t)
 
-			err := eventClient.DeleteEvent(ctx, tt.eventId, tt.userId)
+			_, err := eventClient.DeleteEvent(ctx, tt.eventId, tt.userId)
 			assert.ErrorIs(t, err, ErrEventNotFound)
 
 			assert.Equal(t, 1, eventCount(t, 1))
