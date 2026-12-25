@@ -64,7 +64,7 @@ function AuthGroup() {
       {isSignedIn ? 
         <section id="auth" className="flex gap-4">
           <UserButton/>
-          <Link href="/dashboard/events">Dashboard</Link>
+          <Link href="/dashboard/home">Dashboard</Link>
         </section>
         :
         <section id="auth" className="flex gap-8">
