@@ -1,7 +1,7 @@
 "use client";
 
 
-import { Calendar, User, PanelLeftClose, PanelLeftOpen, Bell, X } from "lucide-react";
+import { Calendar, House, PanelLeftClose, PanelLeftOpen, Bell, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
@@ -73,9 +73,9 @@ export default function SidebarClient({pendingInviteCount, children} : SidebarCl
           </section>
 
           <section className="flex flex-col m-4 gap-1">
+            <SidebarLink pathname={pathname} title={"Home"} isOpen={isOpen} icon={<House size={18}/>} />
             <SidebarLink pathname={pathname} title={"Events"} isOpen={isOpen} icon={<Calendar size={18}/>} />
             <SidebarLink badgeCount={pendingInviteCount} pathname={pathname} title={"Invitations"} isOpen={isOpen} icon={<Bell size={18}/>} />
-            <SidebarLink pathname={pathname} title={"Profile"} isOpen={isOpen} icon={<User size={18}/>} />
           </section>
       </nav>
 
@@ -108,9 +108,9 @@ export default function SidebarClient({pendingInviteCount, children} : SidebarCl
               </section>
 
               <section className="flex flex-col m-4 gap-1">
+                <SidebarLink pathname={pathname} title={"Home"} isOpen={true} icon={<House size={18}/>} onNavigate={() => setIsMobileOpen(false)} />
                 <SidebarLink pathname={pathname} title={"Events"} isOpen={true} icon={<Calendar size={18}/>} onNavigate={() => setIsMobileOpen(false)} />
                 <SidebarLink badgeCount={pendingInviteCount} pathname={pathname} title={"Invitations"} isOpen={true} icon={<Bell size={18}/>} onNavigate={() => setIsMobileOpen(false)} />
-                <SidebarLink pathname={pathname} title={"Profile"} isOpen={true} icon={<User size={18}/>} onNavigate={() => setIsMobileOpen(false)} />
               </section>
             </motion.nav>
           </>
