@@ -41,7 +41,14 @@ func (s *Server) RegisterRoutes(database database.Service) http.Handler {
 
 	awsS3Client := s3.NewFromConfig(awsCfg)
 	awsPresignClient := s3.NewPresignClient(awsS3Client)
-	awsPresignHandler := NewPresignHandler(awsPresignClient, os.Getenv("OMILOS_S3_BUCKET"))
+	s3Bucket := os.Getenv("OMILOS_S3_BUCKET")
+	awsPresignHandler := NewPresignHandler(awsPresignClient, s3Bucket)
+
+	// Without a bucket the server still runs, but new cover images are rejected
+	eventImages, err := NewEventImages(context.Background(), awsS3Client, awsCfg.Region, s3Bucket)
+	if err != nil {
+		log.Printf("event cover images are disabled: %v", err)
+	}
 
 	internalWebhookSecret := os.Getenv("INTERNAL_WEBHOOK_SECRET")
 	if internalWebhookSecret == "" {
@@ -58,7 +65,7 @@ func (s *Server) RegisterRoutes(database database.Service) http.Handler {
 	inviteClient := app.NewInviteClient(database, userClient)
 
 	userHandler := NewUserHandler(userClient, internalWebhookSecret)
-	eventHandler := NewEventHandler(eventClient)
+	eventHandler := NewEventHandler(eventClient, eventImages)
 	inviteHandler := NewInviteHandler(inviteClient)
 
 	r.Use(cors.Handler(cors.Options{

@@ -159,7 +159,7 @@ export default function EventDetailsSidePanel({ event, members, isOpen, onDismis
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp"
             onChange={onPickCoverImage}
             className="hidden"
           />

@@ -44,6 +44,40 @@ export async function getEventsForUser(clerkId: string | null): Promise<ActionRe
   }
 }
 
+type CoverImageUpload = { success: true, url: string } | { success: false, message: string }
+
+// Uploads a cover image to S3 and returns its public URL. Not exported, so it isn't callable from the browser.
+async function uploadCoverImage(file: File): Promise<CoverImageUpload> {
+  // The backend only signs uploads for the image types and sizes it allows
+  const presignRes = await apiFetch(API_ROUTES.presign.create(file.type, file.size))
+  if (presignRes.status === 400) {
+    return { success: false, message: "Cover image must be a JPEG, PNG or WebP under 10MB" }
+  }
+  if (!presignRes.ok) {
+    return { success: false, message: "Failed to fetch presigned url" }
+  }
+
+  const { data: presignData } = await presignRes.json()
+  const presignedUrl: string = presignData.presigned_url
+
+  // Upload directly to S3 using the presigned URL, which carries its own
+  // auth via signed query params — apiFetch would attach our Clerk bearer
+  // token, which S3 rejects since it wasn't part of the signed request.
+  // The type and size are signed too, so they must match what we asked for.
+  const uploadRes = await fetch(presignedUrl, {
+    method: "PUT",
+    headers: { "Content-Type": file.type },
+    body: await file.arrayBuffer(),
+  })
+
+  if (!uploadRes.ok) {
+    console.error("S3 upload failed:", uploadRes.status, await uploadRes.text())
+    return { success: false, message: "Failed to upload cover image" }
+  }
+
+  return { success: true, url: presignedUrl.split("?")[0] }
+}
+
 export async function createNewEvent(prevState: ActionResponse<Partial<Event>>, formData: FormData): Promise<ActionResponse<Partial<Event>>> {
   const { userId: clerkId } = await auth();
 
@@ -74,40 +108,11 @@ export async function createNewEvent(prevState: ActionResponse<Partial<Event>>, 
     let imageUrl: string | undefined
 
     if (coverImage instanceof File && coverImage.size > 0) {
-      // Generate a presigned URL to upload to S3
-      const presignRes = await apiFetch(API_ROUTES.presign.create(coverImage.name))
-      if (!presignRes.ok) {
-        return {
-          success: false,
-          data: prevState.data,
-          message: "Failed to fetch presigned url",
-        }
+      const upload = await uploadCoverImage(coverImage)
+      if (!upload.success) {
+        return { success: false, data: prevState.data, message: upload.message }
       }
-
-      const { data: presignData } = await presignRes.json()
-      const presigned_url = presignData.presigned_url
-
-      // Upload directly to S3 using the presigned URL, which carries its own
-      // auth via signed query params — apiFetch would attach our Clerk bearer
-      // token, which S3 rejects since it wasn't part of the signed request.
-      const imageBytes = await coverImage.arrayBuffer()
-      const uploadRes = await fetch(presigned_url, {
-        method: "PUT",
-        headers: { "Content-Type": coverImage.type },
-        body: imageBytes,
-      })
-
-      if (!uploadRes.ok) {
-        const body = await uploadRes.text()
-        console.error("S3 upload failed:", uploadRes.status, body)
-        return {
-          success: false,
-          data: prevState.data,
-          message: "Failed to upload cover image",
-        }
-      }
-
-      imageUrl = presigned_url.split("?")[0]
+      imageUrl = upload.url
     }
 
     // Save the new event in the database
@@ -341,32 +346,11 @@ export async function updateEventDetails(eventId: number, formData: FormData): P
 
   try {
     if (coverImage instanceof File && coverImage.size > 0) {
-      // Generate a presigned URL to upload to S3
-      const presignRes = await apiFetch(API_ROUTES.presign.create(coverImage.name))
-      if (!presignRes.ok) {
-        return { success: false, data: null, message: "Failed to fetch presigned url" }
+      const upload = await uploadCoverImage(coverImage)
+      if (!upload.success) {
+        return { success: false, data: null, message: upload.message }
       }
-
-      const { data: presignData } = await presignRes.json()
-      const presigned_url = presignData.presigned_url
-
-      // Upload directly to S3 using the presigned URL, which carries its own
-      // auth via signed query params — apiFetch would attach our Clerk bearer
-      // token, which S3 rejects since it wasn't part of the signed request.
-      const imageBytes = await coverImage.arrayBuffer()
-      const uploadRes = await fetch(presigned_url, {
-        method: "PUT",
-        headers: { "Content-Type": coverImage.type },
-        body: imageBytes,
-      })
-
-      if (!uploadRes.ok) {
-        const body = await uploadRes.text()
-        console.error("S3 upload failed:", uploadRes.status, body)
-        return { success: false, data: null, message: "Failed to upload cover image" }
-      }
-
-      imageUrl = presigned_url.split("?")[0]
+      imageUrl = upload.url
     }
 
     const res = await apiFetch(API_ROUTES.events.update(eventId), {
